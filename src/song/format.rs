@@ -1,0 +1,126 @@
+//! Format-neutral song types and extension-based dispatch to backends.
+
+use super::{freepiano, midi};
+use crate::keymap::KeyMap;
+use crate::synth::SynthMsg;
+use std::path::Path;
+use std::sync::Arc;
+
+/// Format-neutral recorded MIDI event (milliseconds from recording start).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RecordedMidi {
+    pub time_ms: f64,
+    pub status: u8,
+    pub data1: u8,
+    pub data2: u8,
+}
+
+/// Display-only keyboard configuration carried by a song's setting groups.
+/// Synchronises the computer-keyboard footer with the playing `.fpm`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SongDisplayConfig {
+    /// Key signature semitone offset (-4..7, same as FreePiano int8).
+    pub key_sig: i8,
+    /// Per-hand octave shift (input channels 0 / 1).
+    pub octave: [i8; 2],
+    /// Per-hand velocity (input channels 0 / 1).
+    pub velocity: [u8; 2],
+    /// Active setting-group index (0-based) and total group count.
+    pub group_index: u8,
+    pub group_count: u8,
+}
+
+/// What one compiled song timeline entry does.
+#[derive(Clone, Debug)]
+pub enum PlayAction {
+    /// Send an event to the active sound source.
+    Midi(SynthMsg),
+    /// Light / unlight a key on the on-screen computer keyboard.
+    Key { vk: u16, down: bool },
+    /// Apply the song's current keyboard display configuration.
+    Config(SongDisplayConfig),
+    /// Apply the song's embedded keyboard mapping (`.fpm` keymap).
+    KeyMap(Arc<KeyMap>),
+}
+
+/// One event on a compiled, format-independent playback timeline.
+#[derive(Clone, Debug)]
+pub struct PlayEvent {
+    pub time_ms: f64,
+    pub action: PlayAction,
+}
+
+/// Supported song file formats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SongFormat {
+    FreePiano,
+    Midi,
+}
+
+impl SongFormat {
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let ext = path.extension()?.to_str()?;
+        if ext.eq_ignore_ascii_case("fpm") {
+            Some(Self::FreePiano)
+        } else if ext.eq_ignore_ascii_case("mid") || ext.eq_ignore_ascii_case("midi") {
+            Some(Self::Midi)
+        } else {
+            None
+        }
+    }
+}
+
+/// A song file decoded and compiled by one of the format backends.
+pub struct CompiledSong {
+    #[allow(dead_code)]
+    pub format: SongFormat,
+    pub title: String,
+    pub duration_ms: f64,
+    pub events: Vec<PlayEvent>,
+}
+
+/// Decode a song file by extension; `freepiano` is one of the format backends.
+pub fn compile_song(path: &Path) -> Result<CompiledSong, String> {
+    match SongFormat::from_path(path) {
+        Some(SongFormat::FreePiano) => {
+            let file = freepiano::load_fpm(path)?;
+            let events = freepiano::compile_playback(&file);
+            let duration_ms = events.iter().map(|e| e.time_ms).fold(0.0, f64::max);
+            let title = if file.title.trim().is_empty() {
+                path.file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("FreePiano song")
+                    .to_string()
+            } else {
+                file.title.clone()
+            };
+            Ok(CompiledSong {
+                format: SongFormat::FreePiano,
+                title,
+                duration_ms,
+                events,
+            })
+        }
+        Some(SongFormat::Midi) => midi::compile_midi(path),
+        None => Err(format!(
+            "{}: unsupported song format (expected .fpm, .mid or .midi)",
+            path.display()
+        )),
+    }
+}
+
+/// Save a new recording, choosing the encoder from the file extension.
+pub fn save_recording(path: &Path, title: &str, events: &[RecordedMidi]) -> Result<(), String> {
+    match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("fpm") => freepiano::write_recording(path, title, events),
+        _ => Err(format!(
+            "{}: unsupported recording format (expected .fpm)",
+            path.display()
+        )),
+    }
+}

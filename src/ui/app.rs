@@ -1,0 +1,902 @@
+use super::*;
+use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+
+impl eframe::App for kwp {
+    /// Clear every frame with the current theme background instead of eframe's
+    /// default dark translucent grey; otherwise uncovered/torn regions flash a
+    /// dark colour that is very visible on the light theme (and subtle in dark).
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        self.pal.bg.to_normalized_gamma_f32()
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if tray::take_show_request() {
+            let was_hidden = self.hidden_to_tray;
+            self.hidden_to_tray = false;
+            self.force_exit = false;
+            if let Some(win) = frame.winit_window() {
+                win.set_visible(true);
+                if let Ok(handle) = win.window_handle()
+                    && let RawWindowHandle::Win32(h) = handle.as_raw()
+                {
+                    tray::restore_window_placement(h.hwnd.get() as isize);
+                }
+                win.focus_window();
+            }
+            if was_hidden {
+                for (id, open) in [
+                    ("kwpiano-log", self.show_log),
+                    ("kwpiano-settings", self.show_settings),
+                    ("kwpiano-vst", self.show_vst),
+                ] {
+                    if open {
+                        let vid = egui::ViewportId::from_hash_of(id);
+                        ctx.send_viewport_cmd_to(vid, egui::ViewportCommand::Visible(true));
+                        ctx.send_viewport_cmd_to(vid, egui::ViewportCommand::Minimized(false));
+                    }
+                }
+            }
+            crate::log::log("tray: restoring main window");
+            ctx.request_repaint();
+        }
+        if tray::take_exit_request() {
+            self.force_exit = true;
+            crate::log::log("tray: exit requested");
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && !self.shutting_down {
+            if !self.force_exit && self.close_to_tray && self.show_tray_icon {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.hide_all_windows(ctx, frame);
+                self.hidden_to_tray = true;
+                crate::log::log("window hidden to tray (close to tray enabled)");
+                return;
+            }
+            self.shutting_down = true;
+            tray::shutdown();
+            self.hide_all_windows(ctx, frame);
+            self.begin_fast_shutdown();
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.keymap_edit_context_opened = false;
+        if self.shutting_down {
+            return;
+        }
+        if !self.beep_filter_installed {
+            self.beep_filter_installed = true;
+            if let Some(win) = frame.winit_window() {
+                win_beep::install(win);
+            }
+        }
+        if !self.tray_ready {
+            tray::set_language(self.lang == UiLang::Zh);
+            if let Some(win) = frame.winit_window() {
+                if let Ok(handle) = win.window_handle()
+                    && let RawWindowHandle::Win32(h) = handle.as_raw()
+                {
+                    tray::install(h.hwnd.get() as isize, ui.ctx().clone(), self.show_tray_icon);
+                    self.tray_ready = true;
+                }
+            }
+        }
+        tray::set_language(self.lang == UiLang::Zh);
+        let frame_start = Instant::now();
+        let was_first_frame = !self.first_frame;
+        let now = Instant::now();
+        self.handle_window_state(frame);
+        if !was_first_frame && !self.splash_closed {
+            // eframe has painted and shown its first frame by now; remove the
+            // native pre-window so the real UI takes over seamlessly.
+            self.splash_closed = true;
+            crate::log::log(format!(
+                "eframe: first frame shown at {:.1} ms after start; handing off from pre-window",
+                self.started.elapsed().as_secs_f64() * 1000.0
+            ));
+            crate::splash::close();
+        }
+        let dt = (now - self.last_tick).as_secs_f32().clamp(0.0005, 0.05);
+        self.last_tick = now;
+        let ctx = ui.ctx().clone();
+        self.poll_deferred_io(&ctx);
+        self.poll_vst_runtime(&ctx);
+
+        // Ctrl+, toggles the settings window (opens, or closes if already open).
+        if ctx.input(|i| i.key_pressed(egui::Key::Comma) && i.modifiers.ctrl) {
+            self.open_settings_window(&ctx);
+        }
+
+        // Hot-plug polling for MIDI inputs + audio stream errors.
+        self.midi.poll();
+        self.audio.poll_hosts(self.preset);
+        if self.audio.hosts_pending() {
+            ctx.request_repaint_after(Duration::from_millis(20));
+        }
+        if let Some(err) = self.audio.take_error() {
+            crate::log::log(format!("audio stream error: {err}"));
+            if self.audio.api() == Some(crate::audio::API_ASIO) {
+                // ASIO drivers request a reset after their control panel changed
+                // the buffer size / sample rate; rebuild the stream.
+                crate::log::log("restarting ASIO output after stream invalidation");
+                self.audio.restart(self.preset);
+            } else {
+                self.audio.running = false;
+                self.message = Some(err);
+            }
+        }
+
+        // Computer keyboard: actions from the polling thread (note events go
+        // straight into the synth queue there).
+        while let Some(action) = self.kbd.poll() {
+            match action {
+                crate::keys::KeyAction::StateChanged => self.save_play_state(),
+                crate::keys::KeyAction::SongPlay => {
+                    if crate::song::is_paused() {
+                        let _ = crate::song::toggle_pause(&self.shared);
+                    } else if !crate::song::is_playing()
+                        && let Some((path, _, _)) = crate::song::last_song()
+                    {
+                        self.song_play(&path);
+                    }
+                }
+                crate::keys::KeyAction::SongPause => {
+                    if crate::song::is_playing() {
+                        let _ = crate::song::toggle_pause(&self.shared);
+                    }
+                }
+                crate::keys::KeyAction::SongRecord => {
+                    if crate::song::is_recording() {
+                        self.song_stop_recording_and_save();
+                    } else {
+                        if crate::song::is_playing() {
+                            crate::song::stop_playback(&self.shared);
+                        }
+                        crate::song::start_recording();
+                        crate::log::log("song: recording started (keymap key)");
+                    }
+                }
+                crate::keys::KeyAction::SongStop => {
+                    if crate::song::is_recording() {
+                        self.song_stop_recording_and_save();
+                    } else if crate::song::is_playing() {
+                        crate::song::stop_playback(&self.shared);
+                    }
+                }
+                crate::keys::KeyAction::SongPlayPause => {
+                    if crate::song::is_playing() || crate::song::is_paused() {
+                        let _ = crate::song::toggle_pause(&self.shared);
+                    } else if let Some((path, _, _)) = crate::song::last_song() {
+                        self.song_play(&path);
+                    }
+                }
+                crate::keys::KeyAction::SongRecordStop => {
+                    if crate::song::is_recording() {
+                        self.song_stop_recording_and_save();
+                    } else {
+                        if crate::song::is_playing() {
+                            crate::song::stop_playback(&self.shared);
+                        }
+                        crate::song::start_recording();
+                        crate::log::log("song: recording started (keymap key)");
+                    }
+                }
+            }
+        }
+
+        // Lock-free snapshot + glow animation state.
+        let snap = self.shared.status.snapshot();
+        // Only keep repainting at 60 fps while something visible is actually
+        // changing (key glow fade, keycaps, level meters), not merely because a
+        // voice is still decaying silently/reverbing.
+        let mut animating = false;
+        for n in 0..128u8 {
+            let held = snap.is_held(n);
+            let on = snap.is_on(n);
+            let h = &mut self.heat[n as usize];
+            if held {
+                // Key physically down: light up fully.
+                *h = (*h + dt * 22.0).min(1.0);
+            } else if on {
+                // Key released but kept alive by the sustain pedal: fade out
+                // over the configured active-note decay time.
+                let decay_secs = self.active_note_decay.max(0.05);
+                *h = (*h - dt / decay_secs).max(0.0);
+            } else if *h > 0.0 {
+                // Released without sustain: quick glow fade.
+                *h = (*h - dt * 3.5).max(0.0);
+            }
+            if *h > 0.002 {
+                animating = true;
+            }
+        }
+        // Per-keycap glow for the computer-keyboard layout: driven only by the
+        // physical keys actually held down (+ the keycap under the mouse), so
+        // keys that share a pitch no longer light up together and MIDI notes
+        // do not light the computer keyboard.
+        for vk in 0..256u16 {
+            let target = if self.kbd.is_pressed(vk)
+                || self.mouse_layout_vk == Some(vk)
+                || crate::song::song_key_held(vk)
+            {
+                1.0
+            } else {
+                0.0
+            };
+            let h = &mut self.key_heat[vk as usize];
+            if *h < target {
+                *h = (*h + dt * 22.0).min(target);
+            } else if *h > target {
+                *h = (*h - dt * 3.5).max(target);
+            }
+            if *h > 0.002 {
+                animating = true;
+            }
+        }
+        if (snap.peak_l - self.peak_l).abs() > 0.002 || (snap.peak_r - self.peak_r).abs() > 0.002 {
+            animating = true;
+        }
+
+        if let Some(cpu) = frame.info().cpu_usage {
+            if self.first_frame && !self.first_paint_logged {
+                self.first_paint_logged = true;
+                crate::log::log(format!(
+                    "first frame total (update+paint+present) {:.1} ms",
+                    cpu * 1000.0
+                ));
+            }
+        }
+        if !self.first_frame {
+            self.first_frame = true;
+            crate::log::log(format!(
+                "first frame build begin at {:.1} ms after start",
+                self.started.elapsed().as_secs_f64() * 1000.0
+            ));
+            if let Some(gl) = frame.gl() {
+                use eframe::glow::HasContext as _;
+                let (vendor, renderer, version) = unsafe {
+                    (
+                        gl.get_parameter_string(eframe::glow::VENDOR),
+                        gl.get_parameter_string(eframe::glow::RENDERER),
+                        gl.get_parameter_string(eframe::glow::VERSION),
+                    )
+                };
+                crate::log::log(format!(
+                    "renderer: glow · GL {version} · {renderer} · {vendor}"
+                ));
+            } else if let Some(rs) = frame.wgpu_render_state() {
+                let info = rs.adapter.get_info();
+                crate::log::log(format!(
+                    "renderer: wgpu · {:?} · {} · {}",
+                    info.backend, info.name, info.driver
+                ));
+            }
+        }
+
+        if !was_first_frame {
+            self.poll_late_cjk_font(&ctx);
+        }
+
+        // Scale type, spacing and heights with the window.
+        let (win_w, win_h) = ctx.input(|i| {
+            i.viewport()
+                .inner_rect
+                .map(|r| (r.width(), r.height()))
+                .unwrap_or((BASE_W, BASE_H))
+        });
+        let _ = win_h;
+        // Scale follows the window width so auto-fitting the height for the two
+        // optional panels (layout / piano) never feeds back into the text scale.
+        let s = (win_w / BASE_W).clamp(0.72, 2.6);
+        self.ui_scale = s;
+
+        // Theme cross-fade: t = 0 dark, 1 light.
+        let theme_t = ctx.animate_value_with_time(
+            egui::Id::unique("kwpiano-theme"),
+            if self.dark { 0.0 } else { 1.0 },
+            0.18,
+        );
+        self.theme_t = theme_t;
+        self.pal = Palette::mix(&Palette::dark(), &Palette::light(), theme_t);
+
+        let bg = self.pal.bg;
+        let mut content_h = 0.0f32;
+        let mut layout_h_used = 0.0f32;
+        let mut gap_used = 0.0f32;
+        let panel = egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(bg).inner_margin(egui::Margin::ZERO))
+            .show(ui, |ui| {
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(
+                        (16.0 * s).round() as i8,
+                        (10.0 * s).round() as i8,
+                    ))
+                    .show(ui, |ui| {
+                        let content_top = ui.cursor().top();
+                        let t_hdr = std::time::Instant::now();
+                        self.header(ui, s);
+                        if self.perf_log {
+                            self.perf_acc[1] += t_hdr.elapsed().as_secs_f64() * 1000.0;
+                        }
+                        ui.add_space(8.0 * s);
+
+                        // Info card on top, the FreePiano computer-keyboard layout in
+                        // the middle, the 88-key piano at the bottom.
+                        let t_stage = std::time::Instant::now();
+                        self.paint_stage(ui, s, &snap, dt);
+                        if self.perf_log {
+                            self.perf_acc[2] += t_stage.elapsed().as_secs_f64() * 1000.0;
+                        }
+                        ui.add_space(8.0 * s);
+
+                        // Reserve room for the piano card below the layout card
+                        // (the status footer lives inside the layout card).
+                        let mut reserved = 8.0 * s;
+                        if self.show_piano {
+                            reserved += PIANO_H * s;
+                        }
+                        if self.show_layout {
+                            // Cap the layout card at its natural height; when the
+                            // window is taller the extra space becomes the gap
+                            // between the layout card and the bottom-aligned piano.
+                            let natural_layout = LAYOUT_FIT_H * s;
+                            let lh = (ui.available_height() - reserved)
+                                .max(200.0 * s)
+                                .min(natural_layout);
+                            let t_layout = std::time::Instant::now();
+                            self.paint_layout(ui, s, lh);
+                            if self.perf_log {
+                                self.perf_acc[3] += t_layout.elapsed().as_secs_f64() * 1000.0;
+                            }
+                            layout_h_used = lh;
+                            ui.add_space(8.0 * s);
+                        }
+                        if self.show_piano {
+                            let rem = (ui.available_height() - PIANO_H * s).max(0.0);
+                            if rem > 0.0 {
+                                ui.add_space(rem);
+                                gap_used = rem;
+                            }
+                            let t_piano = std::time::Instant::now();
+                            self.paint_piano(ui, s, PIANO_H * s, &snap);
+                            if self.perf_log {
+                                self.perf_acc[4] += t_piano.elapsed().as_secs_f64() * 1000.0;
+                            }
+                        }
+                        content_h = ui.min_rect().bottom() - content_top;
+                    });
+            });
+
+        self.vst_loading_overlay(&ctx, s);
+
+        // Re-fit the window whenever a panel is toggled (and on startup): natural
+        // content height with the layout card at its canonical height.
+        if self.pending_fit {
+            self.pending_fit = false;
+            let natural_h = if self.show_layout {
+                content_h - layout_h_used - gap_used + LAYOUT_FIT_H * s
+            } else {
+                content_h - gap_used
+            };
+            let target_h = natural_h + 20.0 * s + 2.0;
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(win_w, target_h)));
+            crate::log::log(format!(
+                "window fit: {:.0}x{:.0} (content {:.0})",
+                win_w, target_h, content_h
+            ));
+        }
+
+        // Right-click anywhere → MIDI input / preset / terminal / settings.
+        panel.response.container_context_menu(|ui| {
+            // While editing the keyboard layout, right-clicking a keycap opens
+            // the key-binding dialog instead of the main context menu.
+            if self.keymap_edit_context_opened {
+                self.keymap_edit_context_opened = false;
+                egui::Popup::close_all(ui.ctx());
+                return;
+            }
+            if self.keymap_edit
+                && let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos())
+                && self.hit_layout(pos).is_some()
+            {
+                egui::Popup::close_all(ui.ctx());
+                return;
+            }
+            self.song_file_menu(ui);
+            self.keymap_layout_menu(ui);
+            self.keygroup_menu(ui);
+            ui.separator();
+            let mut pick_port: Option<usize> = None;
+            let mut pick_none = false;
+            let mut do_refresh = false;
+            ui.menu_button(self.lang.pick("MIDI 输入", "MIDI Input"), |ui| {
+                if ui
+                    .button(format!(
+                        "{}None",
+                        if self.midi.input_disabled { "* " } else { "  " }
+                    ))
+                    .clicked()
+                {
+                    pick_none = true;
+                }
+                if self.midi.ports.is_empty() {
+                    ui.label(
+                        egui::RichText::new(
+                            self.lang
+                                .pick("未发现 MIDI 输入设备", "No MIDI input devices found"),
+                        )
+                        .size(10.5)
+                        .color(self.pal.dim),
+                    );
+                }
+                for (i, p) in self.midi.ports.iter().enumerate() {
+                    let sel = !self.midi.input_disabled && self.midi.connected == Some(i);
+                    let text = format!("{}{}", if sel { "* " } else { "  " }, p.name);
+                    if ui.button(text).clicked() {
+                        pick_port = Some(i);
+                    }
+                }
+                ui.separator();
+                if ui
+                    .button(self.lang.pick("重新扫描 MIDI 设备", "Rescan MIDI devices"))
+                    .clicked()
+                {
+                    do_refresh = true;
+                }
+            });
+            if pick_none {
+                self.midi.select_none();
+                egui::Popup::close_all(ui.ctx());
+            } else if let Some(i) = pick_port {
+                self.midi.select(i);
+                egui::Popup::close_all(ui.ctx());
+            }
+            if do_refresh {
+                self.midi.refresh();
+                egui::Popup::close_all(ui.ctx());
+            }
+
+            let mut pick_preset: Option<Preset> = None;
+            let mut pick_nocturne: Option<NocturnePreset> = None;
+            let mut load_nocturne_user = false;
+            let mut save_nocturne_user = false;
+            let mut save_as_nocturne_user = false;
+            let mut load_prelude_user = false;
+            let mut save_prelude_user = false;
+            let mut save_as_prelude_user = false;
+            let mut open_engine_settings = false;
+            let mut open_nocturne_settings = false;
+            let mut pick_gs = false;
+            let mut pick_vst = false;
+            let mut open_vst = false;
+            let mut toggle_editor = false;
+            let vst_has_instance = self.shared.vst.has_instance();
+            let vst_editor_close = self.vst_editor_action_closes();
+            let vst_row_name = self.vst_display_name();
+            let vst_tag = self
+                .shared
+                .vst
+                .instance()
+                .map(|i| i.kind_badge())
+                .unwrap_or("VST");
+            let dim_col = self.pal.dim;
+            ui.menu_button(self.lang.pick("音色", "Sound"), |ui| {
+                ui.label(
+                    egui::RichText::new(self.lang.pick("内置音色", "Built-in sounds"))
+                        .size(10.5)
+                        .color(dim_col),
+                );
+                ui.menu_button(self.lang.pick("前奏", "Prelude"), |ui| {
+                    for p in Preset::FACTORY {
+                        let sel = !self.source_gs
+                            && !self.source_vst
+                            && self.builtin_engine == BuiltinEngine::Prelude
+                            && self.preset == p;
+                        if ui
+                            .selectable_label(sel, preset_name(p, self.lang))
+                            .clicked()
+                        {
+                            pick_preset = Some(p);
+                        }
+                    }
+                    if !self.source_gs
+                        && !self.source_vst
+                        && self.builtin_engine == BuiltinEngine::Prelude
+                        && self.preset == Preset::Custom
+                        && self.prelude_user_active.is_none()
+                    {
+                        ui.separator();
+                        let _ = ui.selectable_label(true, preset_name(Preset::Custom, self.lang));
+                    }
+                    ui.separator();
+                    if ui.button(self.lang.pick("载入…", "Load…")).clicked() {
+                        load_prelude_user = true;
+                        egui::Popup::close_all(ui.ctx());
+                    }
+                    if ui
+                        .add_enabled(
+                            self.prelude_user_active.is_some(),
+                            egui::Button::new(self.lang.pick("保存", "Save")),
+                        )
+                        .clicked()
+                    {
+                        save_prelude_user = true;
+                        egui::Popup::close_all(ui.ctx());
+                    }
+                    if ui.button(self.lang.pick("另存为…", "Save As…")).clicked() {
+                        save_as_prelude_user = true;
+                        egui::Popup::close_all(ui.ctx());
+                    }
+                    ui.separator();
+                    if ui
+                        .button(self.lang.pick("引擎设置", "Engine Settings"))
+                        .on_hover_text(
+                            self.lang
+                                .pick("打开前奏引擎控制界面", "Open the Prelude engine controls"),
+                        )
+                        .clicked()
+                    {
+                        open_engine_settings = true;
+                    }
+                });
+                ui.menu_button(self.lang.pick("夜曲", "Nocturne"), |ui| {
+                    for p in NocturnePreset::FACTORY {
+                        let sel = !self.source_gs
+                            && !self.source_vst
+                            && self.builtin_engine == BuiltinEngine::Nocturne
+                            && self.nocturne_preset == p;
+                        if ui
+                            .selectable_label(sel, nocturne_preset_name(p, self.lang))
+                            .clicked()
+                        {
+                            pick_nocturne = Some(p);
+                        }
+                    }
+                    if !self.source_gs
+                        && !self.source_vst
+                        && self.builtin_engine == BuiltinEngine::Nocturne
+                        && self.nocturne_preset == NocturnePreset::Custom
+                        && self.nocturne_user_active.is_none()
+                    {
+                        ui.separator();
+                        let _ = ui.selectable_label(
+                            true,
+                            nocturne_preset_name(NocturnePreset::Custom, self.lang),
+                        );
+                    }
+                    ui.separator();
+                    if ui.button(self.lang.pick("载入…", "Load…")).clicked() {
+                        load_nocturne_user = true;
+                        egui::Popup::close_all(ui.ctx());
+                    }
+                    if ui
+                        .add_enabled(
+                            self.nocturne_user_active.is_some(),
+                            egui::Button::new(self.lang.pick("保存", "Save")),
+                        )
+                        .clicked()
+                    {
+                        save_nocturne_user = true;
+                        egui::Popup::close_all(ui.ctx());
+                    }
+                    if ui.button(self.lang.pick("另存为…", "Save As…")).clicked() {
+                        save_as_nocturne_user = true;
+                        egui::Popup::close_all(ui.ctx());
+                    }
+                    ui.separator();
+                    if ui
+                        .button(self.lang.pick("引擎设置", "Engine Settings"))
+                        .on_hover_text(
+                            self.lang
+                                .pick("打开夜曲引擎控制界面", "Open the Nocturne engine controls"),
+                        )
+                        .clicked()
+                    {
+                        open_nocturne_settings = true;
+                    }
+                });
+                ui.separator();
+                ui.label(
+                    egui::RichText::new(self.lang.pick("系统音色", "System sounds"))
+                        .size(10.5)
+                        .color(dim_col),
+                );
+                let gs_row = ("Microsoft GS Wavetable Synth", egui::Atom::grow(), "Synth");
+                if ui.selectable_label(self.source_gs, gs_row).clicked() {
+                    pick_gs = true;
+                }
+                ui.separator();
+                ui.label(
+                    egui::RichText::new(self.lang.pick("插件音色", "Plugin sounds"))
+                        .size(10.5)
+                        .color(dim_col),
+                );
+                if let Some(name) = &vst_row_name {
+                    let row = (name.as_str(), egui::Atom::grow(), vst_tag);
+                    if ui.selectable_label(self.source_vst, row).clicked() {
+                        pick_vst = true;
+                    }
+                }
+                if vst_has_instance {
+                    let label = if vst_editor_close {
+                        self.lang.pick("关闭编辑器", "Close Editor")
+                    } else {
+                        self.lang.pick("打开编辑器", "Open Editor")
+                    };
+                    if ui.selectable_label(false, label).clicked() {
+                        toggle_editor = true;
+                    }
+                }
+                let choose = self.lang.pick("选择 VST 插件…", "Choose VST plugin…");
+                if ui.selectable_label(false, choose).clicked() {
+                    open_vst = true;
+                }
+            });
+            if let Some(p) = pick_preset {
+                self.set_preset(p);
+                egui::Popup::close_all(ui.ctx());
+            }
+            if load_prelude_user {
+                self.load_prelude_user_file();
+                egui::Popup::close_all(ui.ctx());
+            }
+            if save_prelude_user {
+                self.save_prelude_user();
+                egui::Popup::close_all(ui.ctx());
+            }
+            if save_as_prelude_user {
+                self.save_prelude_user_as();
+                egui::Popup::close_all(ui.ctx());
+            }
+            if load_nocturne_user {
+                self.load_nocturne_user_file();
+                egui::Popup::close_all(ui.ctx());
+            }
+            if save_nocturne_user {
+                self.save_nocturne_user();
+                egui::Popup::close_all(ui.ctx());
+            }
+            if save_as_nocturne_user {
+                self.save_nocturne_user_as();
+                egui::Popup::close_all(ui.ctx());
+            }
+            if let Some(p) = pick_nocturne {
+                self.set_nocturne_preset(p);
+                egui::Popup::close_all(ui.ctx());
+            }
+            if open_nocturne_settings {
+                self.open_nocturne_window(ui.ctx());
+                egui::Popup::close_all(ui.ctx());
+            }
+            if open_engine_settings {
+                self.open_prelude_window(ui.ctx());
+                egui::Popup::close_all(ui.ctx());
+            }
+            if pick_gs {
+                self.set_source_gs(true);
+                egui::Popup::close_all(ui.ctx());
+            }
+            if pick_vst {
+                self.activate_vst(ui.ctx());
+                egui::Popup::close_all(ui.ctx());
+            }
+            if open_vst {
+                self.open_vst_manager_window(ui.ctx());
+                egui::Popup::close_all(ui.ctx());
+            }
+            if toggle_editor {
+                self.toggle_vst_editor();
+                egui::Popup::close_all(ui.ctx());
+            }
+            let mut pick_layout: Option<KeyboardLayout> = None;
+            let mut pick_layout_none = false;
+            ui.menu_button(self.lang.pick("键盘布局", "Keyboard layout"), |ui| {
+                let none_text = format!(
+                    "{}{}",
+                    if !self.show_layout { "* " } else { "  " },
+                    self.lang.pick("无", "None")
+                );
+                if ui.button(none_text).clicked() {
+                    pick_layout_none = true;
+                }
+                for k in KeyboardLayout::ALL {
+                    let sel = self.show_layout && self.layout_kind == k;
+                    let text = format!("{}{}", if sel { "* " } else { "  " }, k.label(self.lang));
+                    if ui.button(text).clicked() {
+                        pick_layout = Some(k);
+                    }
+                }
+            });
+            if pick_layout_none {
+                if self.show_layout {
+                    self.show_layout = false;
+                    self.pending_fit = true;
+                    crate::config::update(|c| c.show_layout = Some(false));
+                    crate::log::log("keyboard layout: None (hidden)");
+                }
+                egui::Popup::close_all(ui.ctx());
+            } else if let Some(k) = pick_layout {
+                let was_hidden = !self.show_layout;
+                if k != self.layout_kind || was_hidden {
+                    self.layout_kind = k;
+                    self.show_layout = true;
+                    self.pending_fit = true;
+                    crate::config::update(|c| {
+                        c.keyboard_layout = Some(k.key().to_string());
+                        c.show_layout = Some(true);
+                    });
+                    crate::log::log(format!("keyboard layout: {}", k.key()));
+                }
+                egui::Popup::close_all(ui.ctx());
+            }
+            let mut pick_piano_view: Option<PianoView> = None;
+            let mut pick_piano_none = false;
+            ui.menu_button(self.lang.pick("钢琴视图", "Piano view"), |ui| {
+                let none_text = format!(
+                    "{}{}",
+                    if !self.show_piano { "* " } else { "  " },
+                    self.lang.pick("无", "None")
+                );
+                if ui.button(none_text).clicked() {
+                    pick_piano_none = true;
+                }
+                for v in PianoView::ALL {
+                    let sel = self.show_piano && self.piano_view == v;
+                    let text = format!("{}{}", if sel { "* " } else { "  " }, v.label(self.lang));
+                    if ui.button(text).clicked() {
+                        pick_piano_view = Some(v);
+                    }
+                }
+            });
+            if pick_piano_none {
+                if self.show_piano {
+                    self.show_piano = false;
+                    self.pending_fit = true;
+                    crate::config::update(|c| c.show_piano = Some(false));
+                    crate::log::log("piano view: None (hidden)");
+                }
+                egui::Popup::close_all(ui.ctx());
+            } else if let Some(v) = pick_piano_view {
+                let was_hidden = !self.show_piano;
+                if v != self.piano_view || was_hidden {
+                    self.piano_view = v;
+                    self.show_piano = true;
+                    self.pending_fit = true;
+                    crate::config::update(|c| {
+                        c.piano_view = Some(v.key().to_string());
+                        c.show_piano = Some(true);
+                    });
+                    crate::log::log(format!("piano view: {}", v.key()));
+                }
+                egui::Popup::close_all(ui.ctx());
+            }
+
+            let mut pick_lang: Option<LangPref> = None;
+            ui.menu_button(self.lang.pick("语言", "Language"), |ui| {
+                for lp in LangPref::ALL {
+                    if ui
+                        .selectable_label(self.lang_pref == lp, lp.menu_label())
+                        .clicked()
+                    {
+                        pick_lang = Some(lp);
+                    }
+                }
+            });
+            if let Some(lp) = pick_lang {
+                self.set_lang_pref(lp, ui.ctx());
+                egui::Popup::close_all(ui.ctx());
+            }
+
+            if self.context_menu_terminal {
+                ui.separator();
+                if ui.button(self.lang.pick("终端", "Terminal")).clicked() {
+                    if self.show_log {
+                        self.show_log = false;
+                    } else {
+                        self.open_log_window(ui.ctx());
+                    }
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui
+                .add(
+                    egui::Button::new(self.lang.pick("功能设置", "Settings"))
+                        .shortcut_text("Ctrl+,"),
+                )
+                .clicked()
+            {
+                self.open_settings_window(ui.ctx());
+                egui::Popup::close_all(ui.ctx());
+            }
+        });
+
+        self.settings_window(&ctx);
+
+        self.vst_manager_window(&ctx);
+
+        self.log_window(&ctx);
+
+        self.prelude_window(&ctx);
+        self.nocturne_window(&ctx);
+        self.keymap_editor_window(&ctx);
+
+        // Repaint policy: keep frames coming while sound/glow/meter animates and
+        // let vsync pace them (a fixed 16 ms timer on top of vsync made frames
+        // double-wait and judder/flicker); fall back to a slow poll when idle.
+        // MIDI / keyboard threads wake us immediately when events arrive.
+        let recently_input =
+            now.saturating_duration_since(self.last_input) < Duration::from_millis(90);
+        if self.io_stage != IoStage::Done {
+            // A few startup frames need to follow immediately.
+            ctx.request_repaint();
+        } else if animating
+            || recently_input
+            || self.mouse_note.is_some()
+            || crate::song::is_playing()
+        {
+            // Vsync is disabled in NativeOptions (Intel GL busy-spins in
+            // swap_buffers), so pace animated frames ourselves; the interval
+            // follows the graphics quality setting (16 / 22 / 33 ms).
+            ctx.request_repaint_after(Duration::from_millis(
+                self.graphics_quality.frame_interval_ms(),
+            ));
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+        if self.perf_log {
+            self.perf_acc[0] += frame_start.elapsed().as_secs_f64() * 1000.0;
+            if let Some(cpu) = frame.info().cpu_usage {
+                self.perf_acc[5] += cpu as f64 * 1000.0;
+            }
+            self.perf_frames += 1;
+            if self.perf_frames >= 60 {
+                let n = self.perf_frames as f64;
+                crate::log::log(format!(
+                    "perf: update {:.2} ms · header {:.2} · stage {:.2} · layout {:.2} · piano {:.2} · frame_total {:.2} ms avg/{} frames (voices={} ui_scale={:.2})",
+                    self.perf_acc[0] / n,
+                    self.perf_acc[1] / n,
+                    self.perf_acc[2] / n,
+                    self.perf_acc[3] / n,
+                    self.perf_acc[4] / n,
+                    self.perf_acc[5] / n,
+                    self.perf_frames,
+                    snap.voices,
+                    self.ui_scale,
+                ));
+                self.perf_acc = [0.0; 6];
+                self.perf_frames = 0;
+            }
+        }
+        if was_first_frame {
+            crate::log::log(format!(
+                "first frame update built in {:.1} ms ({:.1} ms after start)",
+                frame_start.elapsed().as_secs_f64() * 1000.0,
+                self.started.elapsed().as_secs_f64() * 1000.0
+            ));
+        }
+    }
+}
+
+impl kwp {
+    /// Hide the main window and all tool windows immediately (used both for
+    /// fast shutdown and for hiding to the system tray).
+    fn hide_all_windows(&self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if let Some(win) = frame.winit_window() {
+            if let Ok(handle) = win.window_handle()
+                && let RawWindowHandle::Win32(h) = handle.as_raw()
+            {
+                tray::remember_window(h.hwnd.get() as isize);
+            }
+            win.set_visible(false);
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+        for id in ["kwpiano-log", "kwpiano-settings", "kwpiano-vst"] {
+            ctx.send_viewport_cmd_to(
+                egui::ViewportId::from_hash_of(id),
+                egui::ViewportCommand::Visible(false),
+            );
+        }
+    }
+}

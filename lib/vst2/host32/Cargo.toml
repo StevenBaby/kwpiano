@@ -1,0 +1,14 @@
+[package]
+name = "kwpiano-vst2-host32"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "kwpiano-vst2-host32"
+path = "rust/main.rs"
+
+[dependencies]
+kwp-vst2 = { path = ".." }
+
+[build-dependencies]
+winresource = "0.1.34"

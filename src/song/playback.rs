@@ -1,0 +1,474 @@
+//! Playback thread, transport controller, seeking and progress reporting.
+
+use super::format::{PlayAction, compile_song};
+use super::recording::{PLAYING, is_playing};
+use super::state::{
+    clear_song_display, clear_song_keymap, clear_song_keys, set_song_display, set_song_key,
+    set_song_keymap,
+};
+use crate::keymap::KeyMap;
+use crate::synth::{SynthMsg, SynthShared};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+/// Playback progress shown in the dedicated progress card.
+#[derive(Clone, Debug)]
+pub struct SongProgress {
+    pub title: String,
+    pub position_ms: f64,
+    pub duration_ms: f64,
+    /// True while the timeline is actively advancing.
+    pub playing: bool,
+    /// True when a playback session is parked mid-song.
+    pub paused: bool,
+}
+
+/// Progress of the current/last song, if a song has been loaded.
+pub fn song_progress() -> Option<SongProgress> {
+    let Ok(st) = playback_lock().lock() else {
+        return None;
+    };
+    let _path = st.path.as_ref()?;
+    let duration_ms = st.duration_ms.max(0.0);
+    let position_ms = if st.playing || st.finished {
+        load_position().clamp(0.0, duration_ms)
+    } else {
+        0.0
+    };
+    Some(SongProgress {
+        title: st.title.clone(),
+        position_ms,
+        duration_ms,
+        playing: st.playing && !st.paused,
+        paused: st.playing && st.paused,
+    })
+}
+
+struct PlaybackState {
+    stop: Option<Arc<AtomicBool>>,
+    pause: Option<Arc<AtomicBool>>,
+    handle: Option<JoinHandle<()>>,
+    /// A session is loaded and can be paused/stopped (playing or paused).
+    playing: bool,
+    paused: bool,
+    finished: bool,
+    title: String,
+    path: Option<PathBuf>,
+    duration_ms: f64,
+    events: usize,
+}
+
+static PLAYBACK: OnceLock<Mutex<PlaybackState>> = OnceLock::new();
+static PLAY_POS_BITS: AtomicU64 = AtomicU64::new(0);
+static LOOP_PLAYBACK: AtomicBool = AtomicBool::new(false);
+
+/// Whether song playback loops back to the start at the end.
+pub fn loop_enabled() -> bool {
+    LOOP_PLAYBACK.load(Ordering::Relaxed)
+}
+
+pub fn set_loop_enabled(on: bool) {
+    LOOP_PLAYBACK.store(on, Ordering::Relaxed);
+}
+
+fn store_position(ms: f64) {
+    PLAY_POS_BITS.store(ms.max(0.0).to_bits(), Ordering::Relaxed);
+}
+
+fn load_position() -> f64 {
+    f64::from_bits(PLAY_POS_BITS.load(Ordering::Relaxed))
+}
+
+fn playback_lock() -> &'static Mutex<PlaybackState> {
+    PLAYBACK.get_or_init(|| {
+        Mutex::new(PlaybackState {
+            stop: None,
+            pause: None,
+            handle: None,
+            playing: false,
+            paused: false,
+            finished: false,
+            title: String::new(),
+            path: None,
+            duration_ms: 0.0,
+            events: 0,
+        })
+    })
+}
+
+/// Path/title/duration of the last loaded song (kept after playback ends).
+pub fn last_song() -> Option<(PathBuf, String, f64)> {
+    let Ok(st) = playback_lock().lock() else {
+        return None;
+    };
+    st.path
+        .clone()
+        .map(|p| (p, st.title.clone(), st.duration_ms))
+}
+
+/// True when playback is parked mid-song.
+pub fn is_paused() -> bool {
+    playback_lock()
+        .lock()
+        .map(|st| st.playing && st.paused)
+        .unwrap_or(false)
+}
+
+/// Pause / resume the current playback session. Returns the new paused state,
+/// or `None` when there is no active session.
+pub fn toggle_pause(shared: &Arc<SynthShared>) -> Option<bool> {
+    let new_paused = {
+        let Ok(mut st) = playback_lock().lock() else {
+            return None;
+        };
+        if !st.playing {
+            return None;
+        }
+        let Some(flag) = st.pause.as_ref().cloned() else {
+            return None;
+        };
+        let new = !st.paused;
+        st.paused = new;
+        flag.store(new, Ordering::SeqCst);
+        new
+    };
+    if new_paused {
+        // Park with a clean keyboard/pedal state; the thread keeps the
+        // timeline position and restores the current pedal on resume.
+        shared.send_playback(SynthMsg::SustainLevel(0.0));
+        shared.send_playback(SynthMsg::AllNotesOff);
+        clear_song_keys();
+        crate::log::log("song: paused");
+    } else {
+        crate::log::log("song: resumed");
+    }
+    Some(new_paused)
+}
+
+pub fn stop_playback(shared: &Arc<SynthShared>) {
+    let (handle, was_active) = {
+        let Ok(mut st) = playback_lock().lock() else {
+            return;
+        };
+        if let Some(flag) = st.stop.take() {
+            flag.store(true, Ordering::SeqCst);
+        }
+        if let Some(p) = st.pause.take() {
+            p.store(false, Ordering::SeqCst);
+        }
+        let was = st.playing;
+        st.playing = false;
+        st.paused = false;
+        st.finished = false;
+        (st.handle.take(), was)
+    };
+    PLAYING.store(false, Ordering::SeqCst);
+    store_position(0.0);
+    if let Some(h) = handle {
+        let _ = h.join();
+    }
+    clear_song_keys();
+    clear_song_display();
+    clear_song_keymap();
+    if was_active {
+        shared.send_playback(SynthMsg::SustainLevel(0.0));
+        shared.send_playback(SynthMsg::AllNotesOff);
+        crate::log::log("song: playback stopped");
+    }
+}
+
+/// Stop playback and unload the current song file (transport returns to the
+/// gray idle state). Recording, if active, is left untouched.
+pub fn close_song(shared: &Arc<SynthShared>) {
+    let (handle, was_active) = {
+        let Ok(mut st) = playback_lock().lock() else {
+            return;
+        };
+        if let Some(flag) = st.stop.take() {
+            flag.store(true, Ordering::SeqCst);
+        }
+        if let Some(p) = st.pause.take() {
+            p.store(false, Ordering::SeqCst);
+        }
+        let was = st.playing;
+        st.playing = false;
+        st.paused = false;
+        st.finished = false;
+        st.path = None;
+        st.title.clear();
+        st.duration_ms = 0.0;
+        st.events = 0;
+        (st.handle.take(), was)
+    };
+    PLAYING.store(false, Ordering::SeqCst);
+    store_position(0.0);
+    if let Some(h) = handle {
+        let _ = h.join();
+    }
+    clear_song_keys();
+    clear_song_display();
+    clear_song_keymap();
+    if was_active {
+        shared.send_playback(SynthMsg::SustainLevel(0.0));
+        shared.send_playback(SynthMsg::AllNotesOff);
+    }
+    crate::log::log("song: file closed");
+}
+
+/// Seek the current/last song to `position_ms` and continue (or remain paused
+/// if the session was paused). If nothing is loaded yet, returns an error.
+pub fn seek_playback(position_ms: f64, shared: &Arc<SynthShared>) -> Result<(), String> {
+    let (path, was_paused) = {
+        let Ok(st) = playback_lock().lock() else {
+            return Err("playback lock poisoned".to_string());
+        };
+        let path = st
+            .path
+            .clone()
+            .ok_or_else(|| "no song loaded".to_string())?;
+        (path, st.playing && st.paused)
+    };
+    if crate::song::is_recording() {
+        return Err("stop recording before seeking".to_string());
+    }
+    start_playback_internal(&path, shared, position_ms.max(0.0), was_paused)
+}
+
+/// Load a song file and play it from the beginning.
+pub fn start_playback(path: &Path, shared: Arc<SynthShared>) -> Result<(), String> {
+    start_playback_internal(path, &shared, 0.0, false)
+}
+
+fn start_playback_internal(
+    path: &Path,
+    shared: &Arc<SynthShared>,
+    start_ms: f64,
+    start_paused: bool,
+) -> Result<(), String> {
+    // Stop any existing session first (also silences old held notes).
+    if is_playing() {
+        stop_playback(shared);
+    }
+    let compiled = compile_song(path)?;
+    if compiled.events.is_empty() {
+        return Err(format!("{}: no playable events", path.display()));
+    }
+    let title = compiled.title;
+    let duration_ms = compiled.duration_ms.max(0.0);
+    let events = compiled.events;
+    let start_ms = start_ms.clamp(0.0, duration_ms);
+
+    // Reconstruct state immediately before the seek point so starting in the
+    // middle of a song restores the right display config and pedal position.
+    let mut initial_config = None;
+    let mut initial_keymap: Option<Arc<KeyMap>> = None;
+    let mut initial_sustain = 0.0f32;
+    let mut initial_pitch: Option<f32> = None;
+    let mut start_idx = 0usize;
+    for (i, ev) in events.iter().enumerate() {
+        if ev.time_ms >= start_ms {
+            // Events at/after the seek point are played by the thread.
+            break;
+        }
+        start_idx = i + 1;
+        match &ev.action {
+            PlayAction::Config(cfg) => initial_config = Some(*cfg),
+            PlayAction::KeyMap(km) => initial_keymap = Some(km.clone()),
+            PlayAction::Midi(msg) => match *msg {
+                SynthMsg::SustainLevel(l) => initial_sustain = l.clamp(0.0, 1.0),
+                SynthMsg::Sustain(on) => initial_sustain = if on { 1.0 } else { 0.0 },
+                SynthMsg::ControlChange { cc: 64, val } => {
+                    initial_sustain = val as f32 / 127.0;
+                }
+                SynthMsg::PitchBend(s) => initial_pitch = Some(s),
+                _ => {}
+            },
+            PlayAction::Key { .. } => {}
+        }
+    }
+    if initial_config.is_none() {
+        initial_config = events[start_idx..].iter().find_map(|e| match &e.action {
+            PlayAction::Config(cfg) => Some(*cfg),
+            _ => None,
+        });
+    }
+    if initial_keymap.is_none() {
+        initial_keymap = events[start_idx..].iter().find_map(|e| match &e.action {
+            PlayAction::KeyMap(km) => Some(km.clone()),
+            _ => None,
+        });
+    }
+
+    let title_log = title.clone();
+    let path_log = path.display().to_string();
+    let stop = Arc::new(AtomicBool::new(false));
+    let pause = Arc::new(AtomicBool::new(start_paused));
+    let stop_thread = stop.clone();
+    let pause_thread = pause.clone();
+    let shared_thread = shared.clone();
+    let count = events.len();
+    let thread_title = title.clone();
+    let thread_duration = duration_ms;
+    let thread_start = start_ms;
+    PLAYING.store(true, Ordering::SeqCst);
+    store_position(start_ms);
+    clear_song_keys();
+    if let Some(cfg) = initial_config {
+        set_song_display(cfg);
+    } else {
+        clear_song_display();
+    }
+    if let Some(km) = initial_keymap.as_ref() {
+        set_song_keymap(km.clone());
+    } else {
+        clear_song_keymap();
+    }
+    let loop_config = initial_config;
+    let loop_keymap = initial_keymap;
+
+    let handle = thread::Builder::new()
+        .name("kwpiano-song-playback".to_string())
+        .spawn(move || {
+            let mut pos_ms = thread_start;
+            let mut idx = start_idx;
+            let mut current_sustain = initial_sustain;
+            let mut current_pitch = initial_pitch;
+            let mut need_restore = true;
+            let mut last_tick = Instant::now();
+            loop {
+                if stop_thread.load(Ordering::Relaxed) {
+                    break;
+                }
+                let paused_now = pause_thread.load(Ordering::Relaxed);
+                let now = Instant::now();
+                let dt_ms = now.duration_since(last_tick).as_secs_f64() * 1000.0;
+                last_tick = now;
+                if paused_now {
+                    need_restore = true;
+                    thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                if need_restore {
+                    shared_thread.send_playback(SynthMsg::SustainLevel(current_sustain));
+                    if let Some(semi) = current_pitch {
+                        shared_thread.send_playback(SynthMsg::PitchBend(semi));
+                    }
+                    need_restore = false;
+                }
+                pos_ms += dt_ms;
+                while idx < events.len() && events[idx].time_ms <= pos_ms {
+                    match &events[idx].action {
+                        PlayAction::Midi(msg) => {
+                            let msg = *msg;
+                            match msg {
+                                SynthMsg::SustainLevel(l) => current_sustain = l.clamp(0.0, 1.0),
+                                SynthMsg::Sustain(on) => {
+                                    current_sustain = if on { 1.0 } else { 0.0 }
+                                }
+                                SynthMsg::ControlChange { cc: 64, val } => {
+                                    current_sustain = val as f32 / 127.0;
+                                }
+                                SynthMsg::PitchBend(s) => current_pitch = Some(s),
+                                _ => {}
+                            }
+                            shared_thread.send_playback(msg);
+                        }
+                        PlayAction::Key { vk, down } => set_song_key(*vk, *down),
+                        PlayAction::Config(cfg) => set_song_display(*cfg),
+                        PlayAction::KeyMap(km) => set_song_keymap(km.clone()),
+                    }
+                    idx += 1;
+                }
+                store_position(pos_ms.min(thread_duration));
+                if idx >= events.len() && pos_ms >= thread_duration {
+                    if LOOP_PLAYBACK.load(Ordering::Relaxed) {
+                        // Release the old pass, reset the timeline and loop back
+                        // to the start with the song's initial display/keymap.
+                        shared_thread.send_playback(SynthMsg::AllNotesOff);
+                        shared_thread.send_playback(SynthMsg::SustainLevel(0.0));
+                        if current_pitch.take().is_some() {
+                            shared_thread.send_playback(SynthMsg::PitchBend(0.0));
+                        }
+                        current_sustain = 0.0;
+                        pos_ms = 0.0;
+                        idx = 0;
+                        need_restore = false;
+                        clear_song_keys();
+                        if let Some(cfg) = loop_config {
+                            set_song_display(cfg);
+                        } else {
+                            clear_song_display();
+                        }
+                        if let Some(km) = loop_keymap.as_ref() {
+                            set_song_keymap(km.clone());
+                        } else {
+                            clear_song_keymap();
+                        }
+                        store_position(0.0);
+                        last_tick = Instant::now();
+                        continue;
+                    }
+                    break;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            let stopped = stop_thread.load(Ordering::Relaxed);
+            if !stopped {
+                // Natural end: release the pedal and let dampers terminate the
+                // remaining voices, rather than cutting them with a panic.
+                shared_thread.send_playback(SynthMsg::SustainLevel(0.0));
+                store_position(thread_duration);
+            }
+            clear_song_keys();
+            clear_song_display();
+            clear_song_keymap();
+            let finished_naturally = !stopped;
+            if let Ok(mut st) = playback_lock().lock() {
+                if st
+                    .stop
+                    .as_ref()
+                    .map(|s| Arc::ptr_eq(s, &stop_thread))
+                    .unwrap_or(false)
+                {
+                    st.playing = false;
+                    st.paused = false;
+                    st.stop = None;
+                    st.pause = None;
+                    st.finished = finished_naturally;
+                }
+            }
+            PLAYING.store(false, Ordering::SeqCst);
+            if finished_naturally {
+                crate::log::log(format!("song: finished {}", thread_title));
+            }
+        })
+        .map_err(|e| format!("spawn playback thread: {e}"))?;
+
+    let mut st = playback_lock()
+        .lock()
+        .map_err(|_| "playback lock poisoned")?;
+    st.playing = true;
+    st.paused = start_paused;
+    st.finished = false;
+    st.stop = Some(stop);
+    st.pause = Some(pause);
+    st.handle = Some(handle);
+    st.title = title.clone();
+    st.path = Some(path.to_path_buf());
+    st.duration_ms = duration_ms;
+    st.events = count;
+    drop(st);
+
+    crate::log::log(format!(
+        "song: playing {} ({} events, {:.1}s) from {}{}",
+        title_log,
+        count,
+        duration_ms / 1000.0,
+        path_log,
+        if start_paused { " [paused]" } else { "" }
+    ));
+    Ok(())
+}
