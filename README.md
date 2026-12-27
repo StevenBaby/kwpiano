@@ -4,7 +4,7 @@ English | [简体中文](README-zh.md)
 
 kwpiano is a Windows piano performance and practice tool: open it and play. It supports computer keyboards, MIDI keyboards and mouse input, includes built-in physically modelled pianos, and can also load VST plugins and system sound sources.
 
-![screenshots1](./assets/screenshots/screenshots1.png)
+![screenshots](./assets/screenshots/screenshots2.png)
 
 ## Highlights
 

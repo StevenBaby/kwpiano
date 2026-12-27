@@ -4,7 +4,7 @@
 
 kwpiano 是一个面向 Windows 的钢琴演奏与练习工具：打开即弹，支持电脑键盘、MIDI 键盘和鼠标演奏，内置物理建模钢琴，也能加载 VST 插件与系统音源。
 
-![screenshots1](./assets/screenshots/screenshots1.png)
+![screenshots](./assets/screenshots/screenshots2.png)
 
 ## 亮点
 
