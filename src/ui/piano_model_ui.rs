@@ -918,7 +918,6 @@ pub(super) fn model_controls(
             }
         }
         NocturneTab::Output => {
-            row!(ui, m.a4, "标准音 A4 (Hz)", "A4 (Hz)", 415.0, 466.0, 2, 1.0);
             row!(
                 ui,
                 m.output_gain_db,

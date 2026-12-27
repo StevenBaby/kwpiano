@@ -1,8 +1,16 @@
 use super::*;
 
+fn bundled(name: &str) -> &'static str {
+    BUNDLED_MAPS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, text)| *text)
+        .expect("bundled map exists")
+}
+
 #[test]
-fn freepiano_map_parses_like_the_file() {
-    let m = freepiano_map();
+fn kwpiano_map_parses_like_the_file() {
+    let m = kwpiano_map();
     assert_eq!(m.notes.len(), 80); // numenter and enter are separate keys now
     assert_eq!(m.base_vel, [80, 100]);
     assert_eq!(m.base_offset(VK_Z), Some(-24)); // c2, hand 0
@@ -127,7 +135,7 @@ fn freepiano_map_parses_like_the_file() {
 
 #[test]
 fn flashpiano_map_has_sharps_and_velocity_keys() {
-    let m = KeyMap::parse("flashpiano", BUNDLED_MAPS[1].1).unwrap();
+    let m = KeyMap::parse("flashpiano", bundled("flashpiano")).unwrap();
     assert_eq!(m.base_offset(VK_OEM_MINUS), Some(-23)); // c#2 on '-'
     assert_eq!(m.base_offset(VK_A), Some(-24)); // a = c2
     assert_eq!(m.base_offset(VK_G), Some(-13)); // g = b2
@@ -171,7 +179,7 @@ fn flashpiano_map_has_sharps_and_velocity_keys() {
 
 #[test]
 fn idreampiano_map_parses() {
-    let m = KeyMap::parse("idreampiano", BUNDLED_MAPS[2].1).unwrap();
+    let m = KeyMap::parse("idreampiano", bundled("idreampiano")).unwrap();
     assert_eq!(m.note_info(VK_LEFT), Some((-12, 1))); // c3 hand 1
     assert_eq!(m.note_info(VK_Q), Some((0, 0))); // q = c4 hand 0
     assert_eq!(m.base_vel, [80, 100]);
@@ -302,4 +310,13 @@ fn keymap_channels_are_limited_to_two() {
     let m = KeyMap::parse("ch", "key a NoteOn 2 c4\nkeydown f5 Velocity In_3 Inc 10\n").unwrap();
     assert_eq!(m.notes[&crate::keys::VK_A].1, 1);
     assert_eq!(m.funcs[&crate::keys::VK_F5].ch, 1);
+}
+
+#[test]
+fn bundled_kwpiano_and_freepiano_maps_are_identical() {
+    let a = KeyMap::parse("kwpiano", bundled("kwpiano")).unwrap();
+    let b = KeyMap::parse("freepiano", bundled("freepiano")).unwrap();
+    assert_eq!(a.notes, b.notes);
+    assert_eq!(a.funcs, b.funcs);
+    assert_eq!(a.base_vel, b.base_vel);
 }

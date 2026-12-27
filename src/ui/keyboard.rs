@@ -52,6 +52,7 @@ pub(super) fn push_keycap(
     };
     out.push(LayoutKey {
         note,
+        channel: None,
         func: keymap.func(def.vk),
         rect: krect,
         label: def.label,
@@ -179,13 +180,13 @@ pub(super) fn build_piano(area: Rect, out: &mut Vec<PianoKey>) {
 /// knob and its glow never spill outside the widget at 0 % or 100 %. `value` is
 /// the stored 0.0..=1.0 volume; `scale` sizes the widget for the UI scale and
 /// `knob_scale` lets the compact header version use a smaller knob.
-/// 简谱首调唱名 relative to the chosen key: (degree text with sharps, octave
+/// 简谱首调唱名 relative to the chosen key: (degree text with chromatic accidentals, octave
 /// number where the tonic in octave 4 = octave 4). With tonic = C4 (60) this is
 /// 1 2 3 4 5 6 7 for C major; for e.g. D (62) D4 prints as 1, E4 as 2, F#4
 /// as 3, C#4 as 7 with a dot below.
 pub(super) fn jianpu_label(note: u8, tonic: i32) -> (&'static str, i32) {
     const DEG: [&str; 12] = [
-        "1", "#1", "2", "#2", "3", "4", "#4", "5", "#5", "6", "#6", "7",
+        "1", "#1", "2", "b3", "3", "4", "#4", "5", "b6", "6", "b7", "7",
     ];
     let r = note as i32 - tonic;
     (DEG[r.rem_euclid(12) as usize], r.div_euclid(12) + 4)
@@ -195,7 +196,7 @@ pub(super) fn jianpu_label(note: u8, tonic: i32) -> (&'static str, i32) {
 /// key tonic, fixed-do (固定唱名) always uses C4 (60) where C = Do.
 pub(super) fn solfege_label(note: u8, tonic: i32) -> (&'static str, i32) {
     const SOLFEGE: [&str; 12] = [
-        "Do", "#Do", "Re", "#Re", "Mi", "Fa", "#Fa", "Sol", "#Sol", "La", "#La", "Si",
+        "Do", "#Do", "Re", "bMi", "Mi", "Fa", "#Fa", "Sol", "bLa", "La", "bSi", "Si",
     ];
     let r = note as i32 - tonic;
     (SOLFEGE[r.rem_euclid(12) as usize], r.div_euclid(12) + 4)

@@ -10,10 +10,6 @@ pub(super) fn note_name(n: u8) -> String {
     format!("{}{}", NAMES[(n % 12) as usize], octave)
 }
 
-pub(super) fn note_freq(n: u8) -> f32 {
-    440.0 * 2f32.powf((n as f32 - 69.0) / 12.0)
-}
-
 /// Current chord symbol from the sounding notes in the status snapshot, e.g.
 /// "C", "Am", "F#m7", "G/B". Returns "—" when the notes do not form a chord
 /// (and a bare pitch-class name for a single-note chord).
@@ -43,7 +39,8 @@ pub(super) fn chord_symbol_where(visible: impl Fn(u8) -> bool) -> String {
     let bass_name = KEY_NAMES[bass as usize];
     let distinct = pcs.iter().filter(|&&b| b).count();
     if distinct == 1 {
-        return bass_name.to_string();
+        // A single pitch is not a chord.
+        return "—".to_string();
     }
     // (suffix, intervals relative to root) — exact pitch-class-set matches.
     const TEMPLATES: [(&str, &[u8]); 13] = [
@@ -87,6 +84,134 @@ pub(super) fn chord_symbol_where(visible: impl Fn(u8) -> bool) -> String {
         }
     }
     "—".to_string()
+}
+
+fn pitch_class_of(letter: u8, accidental: Option<u8>) -> Option<i32> {
+    let base = match letter {
+        b'C' => 0,
+        b'D' => 2,
+        b'E' => 4,
+        b'F' => 5,
+        b'G' => 7,
+        b'A' => 9,
+        b'B' => 11,
+        _ => return None,
+    };
+    Some(match accidental {
+        Some(b'#') => (base + 1) % 12,
+        Some(b'b') => (base + 11) % 12,
+        _ => base,
+    })
+}
+
+fn parse_pitch_prefix(s: &str) -> Option<(i32, &str)> {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let pc = pitch_class_of(
+        bytes[0],
+        bytes.get(1).copied().filter(|b| *b == b'#' || *b == b'b'),
+    )?;
+    let used = if bytes.get(1).is_some_and(|b| *b == b'#' || *b == b'b') {
+        2
+    } else {
+        1
+    };
+    Some((pc, &s[used..]))
+}
+
+fn roman_base(offset: i32) -> &'static str {
+    match offset.rem_euclid(12) {
+        0 => "I",
+        1 => "bII",
+        2 => "II",
+        3 => "bIII",
+        4 => "III",
+        5 => "IV",
+        6 => "#IV",
+        7 => "V",
+        8 => "bVI",
+        9 => "VI",
+        10 => "bVII",
+        _ => "VII",
+    }
+}
+
+fn lower_roman(s: &str) -> String {
+    let cut = s
+        .char_indices()
+        .find(|(_, c)| *c != '#' && *c != 'b')
+        .map(|(i, _)| i)
+        .unwrap_or(s.len());
+    format!("{}{}", &s[..cut], &s[cut..].to_ascii_lowercase())
+}
+
+/// Convert a chord symbol ("C", "Am7", "G/B", "F#dim") to a Roman-numeral
+/// degree relative to the selected key (C major: I, vi7, V/iii, #iv° ...).
+pub(super) fn chord_degree(symbol: &str, key_sig: i32) -> String {
+    let (slash_rest, bass) = match symbol.split_once('/') {
+        Some((a, b)) => (a, Some(b)),
+        None => (symbol, None),
+    };
+    let Some((root_pc, suffix)) = parse_pitch_prefix(slash_rest) else {
+        return symbol.to_string();
+    };
+    // key_sig follows KEY_NAMES order (0 = C, 1 = Db, 2 = D ... 11 = B).
+    let key_pc = match key_sig.rem_euclid(12) {
+        0 => 0,
+        1 => 1,
+        2 => 2,
+        3 => 3,
+        4 => 4,
+        5 => 5,
+        6 => 6,
+        7 => 7,
+        8 => 8,
+        9 => 9,
+        10 => 10,
+        _ => 11,
+    };
+    let offset = (root_pc - key_pc).rem_euclid(12);
+    let base = roman_base(offset);
+    let minor = (suffix.starts_with('m') && !suffix.starts_with("maj"))
+        || suffix.starts_with("dim")
+        || suffix == "m7b5";
+    let roman = if minor {
+        lower_roman(base)
+    } else {
+        base.to_string()
+    };
+    let suffix_out = match suffix {
+        "" | "m" => "",
+        "m7" | "7" => "7",
+        "maj7" => "maj7",
+        "m7b5" => "ø7",
+        "dim" => "°",
+        "dim7" => "°7",
+        "aug" => "+",
+        "6" => "6",
+        "sus2" => "sus2",
+        "sus4" => "sus4",
+        "5" => "5",
+        other => other,
+    };
+    let mut out = format!("{roman}{suffix_out}");
+    if let Some(bass_str) = bass
+        && let Some((bass_pc, _)) = parse_pitch_prefix(bass_str)
+    {
+        let boff = (bass_pc - key_pc).rem_euclid(12);
+        let bbase = roman_base(boff);
+        // Diatonic bass quality in a major key: ii, iii, vi minor; vii dim.
+        let bass_roman = match boff {
+            2 | 4 | 9 => lower_roman(bbase),
+            11 => format!("{}°", lower_roman(bbase)),
+            _ => bbase.to_string(),
+        };
+        out.push('/');
+        out.push_str(&bass_roman);
+    }
+    out
 }
 
 pub(super) fn is_white(n: u8) -> bool {
@@ -438,5 +563,123 @@ impl KeyColors {
                 label_blank: Color32::from_rgb(0xa7, 0xb0, 0xbf),
             }
         }
+    }
+}
+
+pub(super) fn temperament_name(t: Temperament, lang: UiLang) -> &'static str {
+    match (t, lang) {
+        (Temperament::Equal, UiLang::Zh) => "十二平均律",
+        (Temperament::Equal, UiLang::En) => "Equal temperament",
+        (Temperament::Pythagorean, UiLang::Zh) => "五度相生律",
+        (Temperament::Pythagorean, UiLang::En) => "Pythagorean",
+        (Temperament::Just, UiLang::Zh) => "纯律",
+        (Temperament::Just, UiLang::En) => "Just intonation",
+        (Temperament::QuarterMeantone, UiLang::Zh) => "四分之一音差中庸律",
+        (Temperament::QuarterMeantone, UiLang::En) => "Quarter-comma meantone",
+        (Temperament::SixthMeantone, UiLang::Zh) => "六分之一音差中庸律",
+        (Temperament::SixthMeantone, UiLang::En) => "Sixth-comma meantone",
+        (Temperament::Werckmeister3, UiLang::Zh) => "威克迈斯特 III",
+        (Temperament::Werckmeister3, UiLang::En) => "Werckmeister III",
+        (Temperament::Kirnberger3, UiLang::Zh) => "基恩贝格 III",
+        (Temperament::Kirnberger3, UiLang::En) => "Kirnberger III",
+        (Temperament::Vallotti, UiLang::Zh) => "瓦洛蒂",
+        (Temperament::Vallotti, UiLang::En) => "Vallotti",
+        (Temperament::Young2, UiLang::Zh) => "杨氏 II",
+        (Temperament::Young2, UiLang::En) => "Young II",
+    }
+}
+
+fn rgb_to_hsv(c: Color32) -> (f32, f32, f32) {
+    let r = c.r() as f32 / 255.0;
+    let g = c.g() as f32 / 255.0;
+    let b = c.b() as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let h = if d <= 1e-6 {
+        0.0
+    } else if max == r {
+        ((g - b) / d).rem_euclid(6.0) / 6.0
+    } else if max == g {
+        (((b - r) / d) + 2.0) / 6.0
+    } else {
+        (((r - g) / d) + 4.0) / 6.0
+    };
+    let s = if max <= 1e-6 { 0.0 } else { d / max };
+    (h, s, max)
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Color32 {
+    let h = h.rem_euclid(1.0) * 6.0;
+    let s = s.clamp(0.0, 1.0);
+    let v = v.clamp(0.0, 1.0);
+    let i = h.floor() as i32;
+    let f = h - h.floor();
+    let p = v * (1.0 - s);
+    let q = v * (1.0 - f * s);
+    let t = v * (1.0 - (1.0 - f) * s);
+    let (r, g, b) = match i.rem_euclid(6) {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    Color32::from_rgb(
+        (r * 255.0).round() as u8,
+        (g * 255.0).round() as u8,
+        (b * 255.0).round() as u8,
+    )
+}
+
+/// Treat a configured channel colour as a guide: lift it for dark themes and
+/// deepen/saturate it for light themes so it stays legible against the panel.
+pub(super) fn adapt_theme_color(c: Color32, dark: bool) -> Color32 {
+    let (h, s, v) = rgb_to_hsv(c);
+    if dark {
+        hsv_to_rgb(h, (s * 1.05).min(1.0), v.max(0.82))
+    } else {
+        hsv_to_rgb(h, (s * 1.08).min(1.0), (v * 0.80).min(0.82))
+    }
+}
+
+/// Velocity adaptation of a theme-adapted channel colour: dark themes dim to
+/// vivid with velocity; light themes go from pale to deep/saturated.
+pub(super) fn adapt_velocity_color(base: Color32, vel_a: f32, dark: bool) -> Color32 {
+    let (h, s, v) = rgb_to_hsv(base);
+    let t = vel_a.clamp(0.0, 1.0);
+    if dark {
+        let v2 = v * (0.45 + 0.55 * t);
+        let s2 = (s * (0.72 + 0.28 * t)).min(1.0);
+        hsv_to_rgb(h, s2, v2)
+    } else {
+        let v2 = (v * (1.10 - 0.22 * t)).min(1.0);
+        let s2 = (s * (0.45 + 0.55 * t)).min(1.0);
+        hsv_to_rgb(h, s2, v2)
+    }
+}
+
+impl kwp {
+    /// Guide colour exactly as configured by the user.
+    pub(super) fn channel_guide_color(&self, ch: i8) -> Color32 {
+        match ch {
+            -2 => self.channel_colors[0],
+            -1 => self.channel_colors[1],
+            0 => self.channel_colors[2],
+            _ => self.channel_colors[3],
+        }
+    }
+
+    /// Theme-adapted colour for a logical channel: -2 all merged, -1 MIDI,
+    /// 0 left, 1 right.
+    pub(super) fn channel_color(&self, ch: i8) -> Color32 {
+        adapt_theme_color(self.channel_guide_color(ch), self.dark)
+    }
+
+    /// Velocity/theme-adapted highlight colour for a channel's white keys,
+    /// active-note chips, piano strips and glows.
+    pub(super) fn velocity_color(&self, base: Color32, vel_a: f32) -> Color32 {
+        adapt_velocity_color(base, vel_a, self.dark)
     }
 }

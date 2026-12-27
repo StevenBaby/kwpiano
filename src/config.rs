@@ -6,6 +6,16 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+/// One entry of the top-level `channels` display config.
+/// `channel`: -2 = all channels merged (total chord), -1 = MIDI keyboard,
+/// 0 = computer-keyboard left hand, 1 = right hand.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChannelColorEntry {
+    pub channel: i8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+}
+
 /// One persisted input channel's live settings.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PlayChannelConfig {
@@ -89,9 +99,15 @@ pub struct Config {
     /// Hiding the main window to the system tray when closing (default true).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub close_to_tray: Option<bool>,
-    /// Show the system tray icon (default true).
+    /// Show the system tray icon (default false).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_tray_icon: Option<bool>,
+    /// Block Windows/system hotkeys while kwpiano is in the foreground.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_system_hotkeys: Option<bool>,
+    /// Keep computer-keyboard playing while kwpiano is in the background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_play: Option<bool>,
     /// Allow more than one kwpiano process (default false = single instance).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_multiple_instances: Option<bool>,
@@ -135,9 +151,15 @@ pub struct Config {
     /// 88-key piano view: "flat" (2D, default) or "3d" (projected top-down).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub piano_view: Option<String>,
-    /// Computer-keyboard keycap note labels: "absolute" (C4, default) or "number" (1 2 3 4 5 6 7).
+    /// Computer-keyboard keycap note labels: "number" (1 2 3 4 5 6 7, default) or "absolute" (C4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_label_style: Option<String>,
+    /// Display style for ACTIVE NOTES chips ("name", "number", ... same keys as key_label_style).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_note_style: Option<String>,
+    /// CHORD display style: "name" (default) or "degree" (Roman numerals).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chord_display_style: Option<String>,
     /// Per-hand octave shifts (hand 0 = left / main block, hand 1 = right / numpad).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub octave_left: Option<i32>,
@@ -158,6 +180,10 @@ pub struct Config {
     /// released note is kept alive by sustain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_note_decay: Option<f32>,
+    /// Seconds for a chord chip to fade out after that chord is no longer
+    /// formed by the visible/decaying notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_chord_decay: Option<f32>,
     /// Record incoming MIDI/computer-keyboard signals for the Terminal MIDI IN tab (debug).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_midi_in: Option<bool>,
@@ -188,12 +214,37 @@ pub struct Config {
     /// Loop song playback when the end is reached.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loop_playback: Option<bool>,
+    /// Song playback speed multiplier (default 1.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playback_speed: Option<f32>,
+    /// Show the Save button in the transport bar (default false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_save_button: Option<bool>,
+    /// Show the Save As button in the transport bar (default false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_save_as_button: Option<bool>,
+    /// Legacy RGB colours for input channels -1 (MIDI), 0 (left), 1 (right).
+    /// Migrated into `channels` on load; no longer written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_colors: Option<Vec<[u8; 3]>>,
+    /// Legacy merged / total-channel chord colour. Migrated into `channels`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_chord_color: Option<[u8; 3]>,
+    /// Per-channel display config; channel -2 is the merged/all-channel chord.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<Vec<ChannelColorEntry>>,
     /// Reverb amount multiplier: 0.0 = off, 1.0 = each preset's default wet level (0..=2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reverb: Option<f32>,
     /// Prelude (kwp-core1) built-in synthesizer UI controls (None = neutral defaults).
     #[serde(default, alias = "kwp_core1", skip_serializing_if = "Option::is_none")]
     pub prelude: Option<crate::synth::PreludeParams>,
+    /// Global built-in-engine A4 reference frequency in Hz (default 440.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_a4: Option<f32>,
+    /// Global built-in-engine temperament key (default "equal").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_temperament: Option<String>,
     /// Active built-in engine key ("prelude" or "nocturne").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub builtin_engine: Option<String>,

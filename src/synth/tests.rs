@@ -682,3 +682,35 @@ fn nocturne_engine_renders_via_nocturne_backend() {
     shared.send(SynthMsg::NoteOff { note: 60 });
     let _ = render(&mut s, 0.2);
 }
+
+#[test]
+fn temperament_frequencies_anchor_a4_and_follow_requested_temperaments() {
+    // Equal temperament at the default and a shifted A4 reference.
+    assert!((Temperament::Equal.freq_hz(440.0, 69) - 440.0).abs() < 1e-4);
+    assert!((Temperament::Equal.freq_hz(442.0, 69) - 442.0).abs() < 1e-4);
+    let c4_equal = 440.0 * 2f32.powf(-9.0 / 12.0);
+    assert!((Temperament::Equal.freq_hz(440.0, 60) - c4_equal).abs() < 1e-3);
+
+    // Pythagorean: A4 -> E5 is a pure 3:2 fifth.
+    let e5 = Temperament::Pythagorean.freq_hz(440.0, 76);
+    assert!((e5 / 440.0 - 1.5).abs() < 1e-4, "pythagorean fifth {e5}");
+
+    // Just intonation: A4 -> C5 is a pure 6:5 minor third.
+    let c5 = Temperament::Just.freq_hz(440.0, 72);
+    assert!((c5 / 440.0 - 1.2).abs() < 1e-4, "just third {c5}");
+    assert_eq!(Temperament::Just.nocturne_law().kind, 8);
+    assert_eq!(Temperament::Pythagorean.nocturne_law().kind, 7);
+    for t in Temperament::ALL {
+        assert_eq!(Temperament::from_key(t.key()), Some(t));
+        assert!((t.freq_hz(440.0, 69) - 440.0).abs() < 1e-4);
+    }
+}
+
+#[test]
+fn synth_shared_tuning_drives_note_frequency() {
+    let shared = SynthShared::new();
+    shared.set_tuning(442.0, Temperament::Equal);
+    assert!((shared.note_freq(69) - 442.0).abs() < 1e-4);
+    shared.set_tuning(440.0, Temperament::Just);
+    assert!((shared.note_freq(72) - 528.0).abs() < 1e-3);
+}

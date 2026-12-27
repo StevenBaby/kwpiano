@@ -327,6 +327,76 @@ impl kwp {
                                 });
                             }
                         }
+                        let mut pick_active_note_style: Option<KeyLabelStyle> = None;
+                        ui.horizontal(|ui| {
+                            form_label(
+                                ui,
+                                self.lang.pick("活动音符", "Active notes"),
+                            );
+                            egui::ComboBox::from_id_salt("settings-active-note-style")
+                                .width(ui.available_width())
+                                .selected_text(self.active_note_style.label(self.lang))
+                                .show_ui(ui, |ui| {
+                                    for st in KeyLabelStyle::ALL {
+                                        if ui
+                                            .selectable_label(
+                                                self.active_note_style == st,
+                                                st.label(self.lang),
+                                            )
+                                            .clicked()
+                                        {
+                                            pick_active_note_style = Some(st);
+                                        }
+                                    }
+                                });
+                        });
+                        if let Some(st) = pick_active_note_style {
+                            if st != self.active_note_style {
+                                self.active_note_style = st;
+                                crate::config::update(|c| {
+                                    c.active_note_style = Some(st.key().to_string())
+                                });
+                            }
+                        }
+                        let mut pick_chord_style: Option<bool> = None;
+                        ui.horizontal(|ui| {
+                            form_label(ui, self.lang.pick("和弦显示", "Chords"));
+                            egui::ComboBox::from_id_salt("settings-chord-display-style")
+                                .width(ui.available_width())
+                                .selected_text(if self.chord_display_degree {
+                                    self.lang.pick("和弦级数", "Chord degrees")
+                                } else {
+                                    self.lang.pick("和弦名", "Chord names")
+                                })
+                                .show_ui(ui, |ui| {
+                                    for degree in [false, true] {
+                                        let text = if degree {
+                                            self.lang.pick("和弦级数", "Chord degrees")
+                                        } else {
+                                            self.lang.pick("和弦名", "Chord names")
+                                        };
+                                        if ui
+                                            .selectable_label(
+                                                self.chord_display_degree == degree,
+                                                text,
+                                            )
+                                            .clicked()
+                                        {
+                                            pick_chord_style = Some(degree);
+                                        }
+                                    }
+                                });
+                        });
+                        if let Some(degree) = pick_chord_style {
+                            if degree != self.chord_display_degree {
+                                self.chord_display_degree = degree;
+                                crate::config::update(|c| {
+                                    c.chord_display_style = Some(
+                                        if degree { "degree" } else { "name" }.to_string(),
+                                    )
+                                });
+                            }
+                        }
                         let mut pick_key_sig: Option<i32> = None;
                         ui.horizontal(|ui| {
                             form_label(ui, self.lang.pick("曲调（Key）", "Key signature"));
@@ -367,6 +437,38 @@ impl kwp {
                             let on = self.qwerty_enabled;
                             self.kbd.set_enabled(on);
                             crate::config::update(|c| c.qwerty = Some(on));
+                        }
+                        if ui
+                            .checkbox(
+                                &mut self.block_system_hotkeys,
+                                self.lang.pick("屏蔽系统快捷键", "Block system shortcuts"),
+                            )
+                            .on_hover_text(self.lang.pick(
+                                "kwpiano 在前台时拦截 Win、Alt+Tab、Ctrl+Esc 等系统快捷键（Ctrl+Alt+Del 无法拦截）；切到其他窗口后自动恢复",
+                                "While kwpiano is in the foreground, block Windows/system shortcuts such as Win, Alt+Tab and Ctrl+Esc (Ctrl+Alt+Del cannot be blocked); restores automatically after switching away",
+                            ))
+                            .changed()
+                        {
+                            let on = self.block_system_hotkeys;
+                            self.kbd.set_block_system_hotkeys(on);
+                            crate::config::update(|c| c.block_system_hotkeys = Some(on));
+                            crate::log::log(format!("block system hotkeys: {on}"));
+                        }
+                        if ui
+                            .checkbox(
+                                &mut self.background_play,
+                                self.lang.pick("后台演奏", "Background play"),
+                            )
+                            .on_hover_text(self.lang.pick(
+                                "kwpiano 不在前台时，电脑键盘仍继续演奏（不会释放已按下的键）",
+                                "Keep computer-keyboard playing while kwpiano is not the foreground window",
+                            ))
+                            .changed()
+                        {
+                            let on = self.background_play;
+                            self.kbd.set_background_play(on);
+                            crate::config::update(|c| c.background_play = Some(on));
+                            crate::log::log(format!("background play: {on}"));
                         }
                         if ui
                             .checkbox(&mut self.show_splash, self.lang.pick("显示启动界面", "Show splash screen"))
@@ -445,6 +547,40 @@ impl kwp {
                                 ));
                             }
                         });
+                        ui.horizontal(|ui| {
+                            form_label(
+                                ui,
+                                self.lang.pick("活动和弦衰减", "Active chord decay"),
+                            );
+                            ui.spacing_mut().slider_width =
+                                (ui.available_width() - 46.0).max(120.0);
+                            let resp = ui
+                                .add(
+                                    egui::Slider::new(
+                                        &mut self.active_chord_decay,
+                                        0.2..=10.0,
+                                    )
+                                    .suffix(" s")
+                                    .fixed_decimals(1),
+                                )
+                                .on_hover_text(self.lang.pick(
+                                    "和弦不再成立后，和弦胶囊淡出消失所需的时间",
+                                    "Time for chord chips to fade out after the chord is no longer formed",
+                                ));
+                            if resp.changed() {
+                                let secs = self.active_chord_decay.clamp(0.2, 10.0);
+                                self.active_chord_decay = secs;
+                                crate::config::update(|c| {
+                                    c.active_chord_decay = Some(secs);
+                                });
+                            }
+                            if resp.drag_stopped() || resp.clicked() {
+                                crate::log::log(format!(
+                                    "active chord decay: {:.1}s",
+                                    self.active_chord_decay
+                                ));
+                            }
+                        });
                         if ui
                             .checkbox(
                                 &mut self.sustain_blink,
@@ -487,10 +623,10 @@ impl kwp {
                         ui.label(
                             egui::RichText::new(match self.lang {
                                 UiLang::Zh => format!(
-                                    "电脑键盘按所选映射文件演奏（默认 freepiano.map：F3 / F4 曲调，F5–F8 左右手八度，F9–F12 左右手力度，Esc 踏板）；自定义映射放在 {keymap_path}。右键主界面可打开菜单。"
+                                    "电脑键盘按所选映射文件演奏（默认 kwpiano.map：F3 / F4 曲调，F5–F8 左右手八度，F9–F12 左右手力度，Esc 踏板）；自定义映射放在 {keymap_path}。右键主界面可打开菜单。"
                                 ),
                                 UiLang::En => format!(
-                                    "The computer keyboard plays through the selected keymap (default freepiano.map: F3/F4 key signature, F5–F8 left/right octave, F9–F12 left/right velocity, Esc sustain); put custom maps in {keymap_path}. Right-click the main window for the menu."
+                                    "The computer keyboard plays through the selected keymap (default kwpiano.map: F3/F4 key signature, F5–F8 left/right octave, F9–F12 left/right velocity, Esc sustain); put custom maps in {keymap_path}. Right-click the main window for the menu."
                                 ),
                             })
                             .size(10.0)

@@ -1,6 +1,6 @@
 [package]
 name = "kwpiano-vst2-host32"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 
 [[bin]]

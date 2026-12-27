@@ -820,6 +820,7 @@ impl eframe::App for kwp {
         self.prelude_window(&ctx);
         self.nocturne_window(&ctx);
         self.keymap_editor_window(&ctx);
+        self.song_meta_window(&ctx);
 
         // Repaint policy: keep frames coming while sound/glow/meter animates and
         // let vsync pace them (a fixed 16 ms timer on top of vsync made frames

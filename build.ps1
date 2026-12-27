@@ -37,8 +37,21 @@ function Stop-KwpianoGracefully {
 
 Stop-KwpianoGracefully
 
-$version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-if (-not $version) { throw "cannot read version from Cargo.toml" }
+$metaJson = & cargo metadata --no-deps --format-version 1
+if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed" }
+$version = (($metaJson | ConvertFrom-Json).packages | Where-Object { $_.name -eq "kwpiano" } | Select-Object -First 1).version
+if (-not $version) { throw "cannot read kwpiano version from cargo metadata" }
+
+# Strip local machine paths (cargo registry, rustup toolchain, repo root) from
+# panic/debug location strings embedded in the shipped executables.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+$rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE ".rustup" }
+$repoRoot = (Get-Location).Path
+$env:RUSTFLAGS = @(
+    "--remap-path-prefix=$cargoHome=cargo",
+    "--remap-path-prefix=$rustupHome=rustup",
+    "--remap-path-prefix=$repoRoot=kwpiano"
+) -join " "
 
 cargo build --release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -67,5 +80,7 @@ for ($i = 0; $i -lt 10 -and -not $copied; $i++) {
     }
 }
 if (-not $copied) { throw "cannot overwrite dist\kwpiano-latest.exe (still in use)" }
-Copy-Item "target\i686-pc-windows-msvc\release\kwpiano-vst2-host32.exe" "dist\kwpiano-vst2-host32.exe" -Force
-Write-Host "built $dst, dist\kwpiano-latest.exe and dist\kwpiano-vst2-host32.exe"
+$helper = "dist\kwpiano-vst2-host32-v$version.exe"
+Copy-Item "target\i686-pc-windows-msvc\release\kwpiano-vst2-host32.exe" $helper -Force
+Remove-Item "dist\kwpiano-vst2-host32.exe" -Force -ErrorAction SilentlyContinue
+Write-Host "built $dst, dist\kwpiano-latest.exe and $helper"

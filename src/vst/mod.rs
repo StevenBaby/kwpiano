@@ -1,6 +1,6 @@
 //! VST plug-in hosting: VST3 (64-bit, in-process via vst3-host), VST2 64-bit
 //! (in-process via `kwp-vst2`) and VST2 32-bit (out-of-process bridge
-//! worker `lib/vst2/host32` (`kwpiano-vst2-host32.exe`) over shared memory + stdio control).
+//! worker `lib/vst2/host32` (`kwpiano-vst2-host32-v<version>.exe`) over shared memory + stdio control).
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -837,28 +837,39 @@ pub fn scan_plugins_in(dirs: &[PathBuf]) -> Vec<VstEntry> {
 /// Path of the 32-bit bridge helper next to the app (or in the cargo target
 /// directory when running a debug build).
 pub fn bridge_worker_path() -> PathBuf {
-    const NAME: &str = "kwpiano-vst2-host32.exe";
+    const VERSIONED: &str = concat!("kwpiano-vst2-host32-v", env!("CARGO_PKG_VERSION"), ".exe");
+    const LEGACY: &str = "kwpiano-vst2-host32.exe";
     let Ok(exe) = std::env::current_exe() else {
-        return PathBuf::from(NAME);
+        return PathBuf::from(VERSIONED);
     };
     let dir = exe.parent().unwrap_or(Path::new("."));
-    let direct = dir.join(NAME);
-    if direct.exists() {
-        return direct;
+    // Prefer the versioned helper, then keep accepting an old unversioned copy.
+    for name in [VERSIONED, LEGACY] {
+        let direct = dir.join(name);
+        if direct.exists() {
+            return direct;
+        }
     }
     // Walk up to a cargo `target` directory (handles debug/release runs and
     // test binaries) and look for the i686 worker built by build.ps1 / cargo.
     for anc in dir.ancestors().take(10) {
         if anc.file_name().and_then(|s| s.to_str()) == Some("target") {
             for prof in ["release", "debug"] {
-                let p = anc.join("i686-pc-windows-msvc").join(prof).join(NAME);
+                let worker_dir = anc.join("i686-pc-windows-msvc").join(prof);
+                for name in [VERSIONED, LEGACY] {
+                    let p = worker_dir.join(name);
+                    if p.exists() {
+                        return p;
+                    }
+                }
+                let p = worker_dir.join(LEGACY);
                 if p.exists() {
                     return p;
                 }
             }
         }
     }
-    direct
+    dir.join(VERSIONED)
 }
 
 mod handle;

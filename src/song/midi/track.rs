@@ -7,6 +7,10 @@ pub(super) struct ParsedEvent {
     pub(super) tick: u64,
     pub(super) order: usize,
     pub(super) msg: SynthMsg,
+    /// Raw MIDI channel nibble (0..15) from the status byte.
+    pub(super) channel: u8,
+    /// 1-based MTrk index this event came from.
+    pub(super) track: usize,
 }
 
 pub(super) struct TempoEvent {
@@ -20,6 +24,8 @@ pub(super) struct TrackParser {
     pub(super) tempos: Vec<TempoEvent>,
     pub(super) title: Option<String>,
     pub(super) order: usize,
+    pub(super) time_sig: Option<(u8, u32)>,
+    pub(super) key_sig: Option<(i8, bool)>,
 }
 pub(super) fn parse_track(
     data: &[u8],
@@ -31,6 +37,8 @@ pub(super) fn parse_track(
         tempos: Vec::new(),
         title: None,
         order: base_order,
+        time_sig: None,
+        key_sig: None,
     };
     let mut pos = 0usize;
     let mut tick: u64 = 0;
@@ -88,6 +96,16 @@ pub(super) fn parse_track(
                             out.title = Some(s);
                         }
                     }
+                    0x58 if len >= 2 && out.time_sig.is_none() => {
+                        let num = payload[0];
+                        let den = 1u32.checked_shl((payload[1] as u32).min(6)).unwrap_or(64);
+                        if num > 0 {
+                            out.time_sig = Some((num, den));
+                        }
+                    }
+                    0x59 if len >= 2 && out.key_sig.is_none() => {
+                        out.key_sig = Some((payload[0] as i8, payload[1] != 0));
+                    }
                     _ => {}
                 }
             }
@@ -142,6 +160,8 @@ pub(super) fn parse_track(
                     tick,
                     order: out.order,
                     msg,
+                    channel: status & 0x0f,
+                    track: track_index,
                 });
             }
             _ => {
@@ -156,7 +176,6 @@ pub(super) fn parse_track(
             }
         }
         out.order += 1;
-        let _ = track_index;
     }
     Ok(out)
 }

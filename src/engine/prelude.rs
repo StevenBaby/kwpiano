@@ -123,7 +123,7 @@ impl Synth {
 
         let p = ((note as f32 - 21.0) / 87.0).clamp(0.0, 1.0);
         let v01 = vel as f32 / 127.0;
-        let f0 = 440.0 * 2f32.powf((note as f32 - 69.0) / 12.0);
+        let f0 = self.shared.note_freq(note);
 
         // Per-sound complete voicing patch (Prelude / kwp-core1).
         let patch = self.shared.prelude_patch(self.preset).clamped();

@@ -33,8 +33,9 @@ pub struct SongDisplayConfig {
 /// What one compiled song timeline entry does.
 #[derive(Clone, Debug)]
 pub enum PlayAction {
-    /// Send an event to the active sound source.
-    Midi(SynthMsg),
+    /// Send an event to the active sound source with its display channel
+    /// (-2 all merged, -1 MIDI, 0 left hand, 1 right hand).
+    Midi { msg: SynthMsg, channel: i8 },
     /// Light / unlight a key on the on-screen computer keyboard.
     Key { vk: u16, down: bool },
     /// Apply the song's current keyboard display configuration.
@@ -70,13 +71,40 @@ impl SongFormat {
     }
 }
 
+/// Extra metadata parsed from a Standard MIDI File.
+#[derive(Clone, Debug, Default)]
+pub struct MidiInfo {
+    /// First time-signature meta event: (numerator, denominator).
+    pub time_sig: Option<(u8, u32)>,
+    /// Initial tempo in BPM.
+    pub tempo_bpm: Option<f64>,
+    /// Key signature meta event (e.g. "G major" / "E minor"), if present.
+    pub key_sig: Option<String>,
+    /// Number of MTrk chunks.
+    pub tracks: usize,
+    /// PPQN division (None for SMPTE division).
+    pub ppqn: Option<u16>,
+}
+
+/// File metadata stored in a FreePiano `.fpm` header.
+#[derive(Clone, Debug, Default)]
+pub struct SongMeta {
+    pub title: String,
+    pub author: String,
+    pub comment: String,
+    pub instrument: String,
+}
+
 /// A song file decoded and compiled by one of the format backends.
 pub struct CompiledSong {
     #[allow(dead_code)]
     pub format: SongFormat,
     pub title: String,
+    pub meta: SongMeta,
     pub duration_ms: f64,
     pub events: Vec<PlayEvent>,
+    /// MIDI-only metadata (time signature, tempo, key signature, tracks, PPQN).
+    pub midi_info: Option<MidiInfo>,
 }
 
 /// Decode a song file by extension; `freepiano` is one of the format backends.
@@ -94,11 +122,19 @@ pub fn compile_song(path: &Path) -> Result<CompiledSong, String> {
             } else {
                 file.title.clone()
             };
+            let meta = SongMeta {
+                title: file.title.clone(),
+                author: file.author.clone(),
+                comment: file.comment.clone(),
+                instrument: file.instrument.clone(),
+            };
             Ok(CompiledSong {
                 format: SongFormat::FreePiano,
                 title,
+                meta,
                 duration_ms,
                 events,
+                midi_info: None,
             })
         }
         Some(SongFormat::Midi) => midi::compile_midi(path),

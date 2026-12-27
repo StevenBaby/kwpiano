@@ -37,16 +37,22 @@ fn fpm_roundtrip() {
     let play = compile_playback(&back);
     let midi: Vec<_> = play
         .iter()
-        .filter(|e| matches!(&e.action, PlayAction::Midi(_)))
+        .filter(|e| matches!(&e.action, PlayAction::Midi { .. }))
         .collect();
     assert_eq!(midi.len(), 2);
     assert!(matches!(
         midi[0].action,
-        PlayAction::Midi(SynthMsg::NoteOn { note: 60, vel: 100 })
+        PlayAction::Midi {
+            msg: SynthMsg::NoteOn { note: 60, vel: 100 },
+            ..
+        }
     ));
     assert!(matches!(
         midi[1].action,
-        PlayAction::Midi(SynthMsg::NoteOff { note: 60 })
+        PlayAction::Midi {
+            msg: SynthMsg::NoteOff { note: 60 },
+            ..
+        }
     ));
 }
 
@@ -136,18 +142,24 @@ fn fpm_keymap_translation_highlights_and_recording_setup() {
     assert_eq!(km.base_vel, [70, 127]);
     let midi: Vec<_> = play
         .iter()
-        .filter(|e| matches!(&e.action, PlayAction::Midi(_)))
+        .filter(|e| matches!(&e.action, PlayAction::Midi { .. }))
         .collect();
     assert_eq!(midi.len(), 2);
     assert_eq!(midi[0].time_ms, 100.0);
     assert!(matches!(
         midi[0].action,
-        PlayAction::Midi(SynthMsg::NoteOn { note: 55, vel: 70 })
+        PlayAction::Midi {
+            msg: SynthMsg::NoteOn { note: 55, vel: 70 },
+            ..
+        }
     ));
     assert_eq!(midi[1].time_ms, 600.0);
     assert!(matches!(
         midi[1].action,
-        PlayAction::Midi(SynthMsg::NoteOff { note: 55 })
+        PlayAction::Midi {
+            msg: SynthMsg::NoteOff { note: 55 },
+            ..
+        }
     ));
     let keys: Vec<_> = play
         .iter()

@@ -173,7 +173,7 @@ impl kwp {
 
     fn load_keymap_file(&mut self) {
         let mut dlg = rfd::FileDialog::new()
-            .add_filter("FreePiano keymap", &["map"])
+            .add_filter("kwpiano keymap", &["map"])
             .add_filter("All files", &["*"]);
         if let Some(dir) = keymap::user_keymap_dir().filter(|d| d.is_dir()) {
             dlg = dlg.set_directory(dir);
@@ -223,7 +223,7 @@ impl kwp {
 
     fn save_keymap_as(&mut self) {
         let mut dlg = rfd::FileDialog::new()
-            .add_filter("FreePiano keymap", &["map"])
+            .add_filter("kwpiano keymap", &["map"])
             .set_file_name(format!("{}.map", self.keymap.name));
         if let Some(dir) = keymap::ensure_user_keymap_dir() {
             dlg = dlg.set_directory(dir);
@@ -256,7 +256,7 @@ impl kwp {
     }
 
     /// Delete a user keymap: remove its `.map` file, drop it from the list and
-    /// fall back to the bundled `freepiano` map if it was active.
+    /// fall back to the bundled `kwpiano` map if it was active.
     fn remove_user_map(&mut self, name: &str) {
         if let Some(dir) = keymap::user_keymap_dir() {
             let _ = std::fs::remove_file(dir.join(format!("{name}.map")));
@@ -265,7 +265,7 @@ impl kwp {
             .retain(|m| !(m.user && m.name.eq_ignore_ascii_case(name)));
         if self.keymap.user && self.keymap.name.eq_ignore_ascii_case(name) {
             self.exit_keymap_edit();
-            self.apply_keymap("freepiano");
+            self.apply_keymap("kwpiano");
         }
         crate::log::log(format!("keymap: removed user map '{name}'"));
     }

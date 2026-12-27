@@ -18,13 +18,23 @@ impl kwp {
                 .max_rect(left_rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
             |ui| {
-                ui.label(
+                let title = ui.label(
                     egui::RichText::new("kwpiano")
                         .color(pal.accent)
                         .strong()
                         .size(18.0 * s),
                 );
-                ui.add_space(12.0 * s);
+                let ver_text = concat!("v", env!("CARGO_PKG_VERSION"));
+                let ver_font = egui::FontId::proportional(8.0 * s);
+                let ver_galley = ui
+                    .painter()
+                    .layout_no_wrap(ver_text.to_string(), ver_font, pal.dim);
+                let ver_pos = Pos2::new(
+                    title.rect.right() + 2.5 * s,
+                    title.rect.bottom() - ver_galley.size().y,
+                );
+                ui.painter().galley(ver_pos, ver_galley.clone(), pal.dim);
+                ui.add_space(2.5 * s + ver_galley.size().x + 10.0 * s);
 
                 // MIDI device chip (click → settings)
                 let (text, full, color, tcol) = match (

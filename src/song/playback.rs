@@ -1,6 +1,6 @@
 //! Playback thread, transport controller, seeking and progress reporting.
 
-use super::format::{PlayAction, compile_song};
+use super::format::{MidiInfo, PlayAction, SongMeta, compile_song};
 use super::recording::{PLAYING, is_playing};
 use super::state::{
     clear_song_display, clear_song_keymap, clear_song_keys, set_song_display, set_song_key,
@@ -9,7 +9,7 @@ use super::state::{
 use crate::keymap::KeyMap;
 use crate::synth::{SynthMsg, SynthShared};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -24,6 +24,14 @@ pub struct SongProgress {
     pub playing: bool,
     /// True when a playback session is parked mid-song.
     pub paused: bool,
+    /// Metadata header of the loaded `.fpm` file (empty for MIDI files).
+    pub meta: SongMeta,
+    /// MIDI-only metadata (time signature, tempo, key signature, tracks, PPQN).
+    pub midi_info: Option<MidiInfo>,
+    /// True when the loaded song is a FreePiano `.fpm` file.
+    pub is_fpm: bool,
+    /// True when metadata was edited in memory but not saved to disk yet.
+    pub meta_dirty: bool,
 }
 
 /// Progress of the current/last song, if a song has been loaded.
@@ -38,12 +46,21 @@ pub fn song_progress() -> Option<SongProgress> {
     } else {
         0.0
     };
+    let is_fpm = st
+        .path
+        .as_ref()
+        .and_then(|p| p.extension())
+        .is_some_and(|e| e.eq_ignore_ascii_case("fpm"));
     Some(SongProgress {
         title: st.title.clone(),
         position_ms,
         duration_ms,
         playing: st.playing && !st.paused,
         paused: st.playing && st.paused,
+        meta: st.meta.clone(),
+        midi_info: st.midi_info.clone(),
+        is_fpm,
+        meta_dirty: st.meta_dirty,
     })
 }
 
@@ -59,11 +76,25 @@ struct PlaybackState {
     path: Option<PathBuf>,
     duration_ms: f64,
     events: usize,
+    meta: SongMeta,
+    midi_info: Option<MidiInfo>,
+    meta_dirty: bool,
 }
 
 static PLAYBACK: OnceLock<Mutex<PlaybackState>> = OnceLock::new();
 static PLAY_POS_BITS: AtomicU64 = AtomicU64::new(0);
 static LOOP_PLAYBACK: AtomicBool = AtomicBool::new(false);
+static PLAY_RATE_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+
+/// Playback speed multiplier (1.0 = normal speed).
+pub fn playback_speed() -> f32 {
+    f32::from_bits(PLAY_RATE_BITS.load(Ordering::Relaxed))
+}
+
+/// Set playback speed multiplier (clamped to 0.25×–4×).
+pub fn set_playback_speed(rate: f32) {
+    PLAY_RATE_BITS.store(rate.clamp(0.25, 4.0).to_bits(), Ordering::Relaxed);
+}
 
 /// Whether song playback loops back to the start at the end.
 pub fn loop_enabled() -> bool {
@@ -95,6 +126,9 @@ fn playback_lock() -> &'static Mutex<PlaybackState> {
             path: None,
             duration_ms: 0.0,
             events: 0,
+            meta: SongMeta::default(),
+            midi_info: None,
+            meta_dirty: false,
         })
     })
 }
@@ -107,6 +141,104 @@ pub fn last_song() -> Option<(PathBuf, String, f64)> {
     st.path
         .clone()
         .map(|p| (p, st.title.clone(), st.duration_ms))
+}
+
+/// Update the loaded `.fpm` metadata in memory (not yet written to disk).
+pub fn update_song_meta(meta: SongMeta) -> Result<(), String> {
+    let Ok(mut st) = playback_lock().lock() else {
+        return Err("playback lock poisoned".to_string());
+    };
+    let Some(path) = st.path.as_ref() else {
+        return Err("no song loaded".to_string());
+    };
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("fpm"))
+    {
+        return Err("current song is not a .fpm file".to_string());
+    }
+    if !meta.title.trim().is_empty() {
+        st.title = meta.title.clone();
+    }
+    st.meta = meta;
+    st.meta_dirty = true;
+    drop(st);
+    crate::log::log("song: fpm metadata edited in memory (not saved yet)");
+    Ok(())
+}
+
+/// Path + in-memory metadata of the loaded `.fpm` song, if any.
+pub fn fpm_meta_state() -> Option<(PathBuf, SongMeta)> {
+    let st = playback_lock().lock().ok()?;
+    let path = st.path.clone()?;
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("fpm"))
+    {
+        return None;
+    }
+    Some((path, st.meta.clone()))
+}
+
+/// Save the current `.fpm` (its events + in-memory metadata) under a new
+/// path, and continue using that new file as the current song.
+pub fn save_song_meta_as(path: &Path) -> Result<(), String> {
+    let (old_path, meta) = fpm_meta_state().ok_or_else(|| "no .fpm song loaded".to_string())?;
+    let mut file = super::freepiano::load_fpm(&old_path)?;
+    file.title = meta.title.clone();
+    file.author = meta.author.clone();
+    file.comment = meta.comment.clone();
+    file.instrument = meta.instrument.clone();
+    super::freepiano::save_fpm(path, &file)?;
+    if let Ok(mut st) = playback_lock().lock()
+        && st.path.as_ref() == Some(&old_path)
+    {
+        st.path = Some(path.to_path_buf());
+        st.meta = meta.clone();
+        if !meta.title.trim().is_empty() {
+            st.title = meta.title.clone();
+        }
+        st.meta_dirty = false;
+    }
+    crate::log::log(format!("song: saved fpm copy to {}", path.display()));
+    Ok(())
+}
+
+/// Persist the current `.fpm` metadata header back to its file.
+pub fn save_song_meta() -> Result<(), String> {
+    let (path, meta) = {
+        let Ok(st) = playback_lock().lock() else {
+            return Err("playback lock poisoned".to_string());
+        };
+        let path = st
+            .path
+            .clone()
+            .ok_or_else(|| "no song loaded".to_string())?;
+        (path, st.meta.clone())
+    };
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("fpm"))
+    {
+        return Err("current song is not a .fpm file".to_string());
+    }
+    let mut file = super::freepiano::load_fpm(&path)?;
+    file.title = meta.title.clone();
+    file.author = meta.author.clone();
+    file.comment = meta.comment.clone();
+    file.instrument = meta.instrument.clone();
+    super::freepiano::save_fpm(&path, &file)?;
+    if let Ok(mut st) = playback_lock().lock()
+        && st.path.as_ref() == Some(&path)
+    {
+        st.meta = meta.clone();
+        if !meta.title.trim().is_empty() {
+            st.title = meta.title.clone();
+        }
+        st.meta_dirty = false;
+    }
+    crate::log::log(format!("song: saved fpm metadata to {}", path.display()));
+    Ok(())
 }
 
 /// True when playback is parked mid-song.
@@ -201,6 +333,8 @@ pub fn close_song(shared: &Arc<SynthShared>) {
         st.title.clear();
         st.duration_ms = 0.0;
         st.events = 0;
+        st.meta = SongMeta::default();
+        st.meta_dirty = false;
         (st.handle.take(), was)
     };
     PLAYING.store(false, Ordering::SeqCst);
@@ -257,6 +391,8 @@ fn start_playback_internal(
         return Err(format!("{}: no playable events", path.display()));
     }
     let title = compiled.title;
+    let meta = compiled.meta;
+    let midi_info = compiled.midi_info;
     let duration_ms = compiled.duration_ms.max(0.0);
     let events = compiled.events;
     let start_ms = start_ms.clamp(0.0, duration_ms);
@@ -277,7 +413,7 @@ fn start_playback_internal(
         match &ev.action {
             PlayAction::Config(cfg) => initial_config = Some(*cfg),
             PlayAction::KeyMap(km) => initial_keymap = Some(km.clone()),
-            PlayAction::Midi(msg) => match *msg {
+            PlayAction::Midi { msg, .. } => match *msg {
                 SynthMsg::SustainLevel(l) => initial_sustain = l.clamp(0.0, 1.0),
                 SynthMsg::Sustain(on) => initial_sustain = if on { 1.0 } else { 0.0 },
                 SynthMsg::ControlChange { cc: 64, val } => {
@@ -358,12 +494,23 @@ fn start_playback_internal(
                     }
                     need_restore = false;
                 }
-                pos_ms += dt_ms;
+                pos_ms += dt_ms * playback_speed() as f64;
                 while idx < events.len() && events[idx].time_ms <= pos_ms {
                     match &events[idx].action {
-                        PlayAction::Midi(msg) => {
+                        PlayAction::Midi { msg, channel } => {
                             let msg = *msg;
+                            let channel = *channel;
                             match msg {
+                                SynthMsg::NoteOn { note, vel } => {
+                                    if vel > 0 {
+                                        crate::synth::channel_notes::note_on(channel, note);
+                                    } else {
+                                        crate::synth::channel_notes::note_off(channel, note);
+                                    }
+                                }
+                                SynthMsg::NoteOff { note } => {
+                                    crate::synth::channel_notes::note_off(channel, note);
+                                }
                                 SynthMsg::SustainLevel(l) => current_sustain = l.clamp(0.0, 1.0),
                                 SynthMsg::Sustain(on) => {
                                     current_sustain = if on { 1.0 } else { 0.0 }
@@ -460,6 +607,9 @@ fn start_playback_internal(
     st.path = Some(path.to_path_buf());
     st.duration_ms = duration_ms;
     st.events = count;
+    st.meta = meta;
+    st.midi_info = midi_info;
+    st.meta_dirty = false;
     drop(st);
 
     crate::log::log(format!(

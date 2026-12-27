@@ -33,15 +33,34 @@ impl kwp {
     }
 
     pub(super) fn ui_note_on_src(&mut self, note: u8, vel: u8, source: &str) {
+        self.ui_note_on_src_ch(
+            note,
+            vel,
+            source,
+            crate::synth::channel_notes::MIDI_INPUT_CHANNEL,
+        );
+    }
+
+    pub(super) fn ui_note_on_src_ch(&mut self, note: u8, vel: u8, source: &str, channel: i8) {
         if !(NOTE_MIN..=NOTE_MAX).contains(&note) {
             return;
         }
+        crate::synth::channel_notes::note_on(channel, note);
         let msg = SynthMsg::NoteOn { note, vel };
         crate::midi::log_input_msg(source, msg, None, None);
         self.send(msg);
     }
 
     pub(super) fn ui_note_off_src(&mut self, note: u8, source: &str) {
+        self.ui_note_off_src_ch(
+            note,
+            source,
+            crate::synth::channel_notes::MIDI_INPUT_CHANNEL,
+        );
+    }
+
+    pub(super) fn ui_note_off_src_ch(&mut self, note: u8, source: &str, channel: i8) {
+        crate::synth::channel_notes::note_off(channel, note);
         let msg = SynthMsg::NoteOff { note };
         crate::midi::log_input_msg(source, msg, None, None);
         self.send(msg);
@@ -265,7 +284,7 @@ impl kwp {
             .find(|m| m.name.eq_ignore_ascii_case(&cur))
             .cloned()
             .or_else(|| keymap::pick_map(&self.keymaps, None).cloned())
-            .unwrap_or_else(keymap::freepiano_map);
+            .unwrap_or_else(keymap::kwpiano_map);
         let name = next.name.clone();
         self.keymap = next.clone();
         self.kbd.set_keymap(next);
@@ -282,11 +301,15 @@ impl kwp {
     }
 
     pub(super) fn active_nocturne_model(&self) -> PianoModel {
-        if self.nocturne_preset == NocturnePreset::Custom {
+        let mut model = if self.nocturne_preset == NocturnePreset::Custom {
             self.nocturne_custom_model
         } else {
             crate::engine::nocturne::presets::factory(self.nocturne_preset)
-        }
+        };
+        // Global Engine tab tuning overrides the per-model A4/temperament.
+        model.a4 = self.engine_a4 as f64;
+        model.temperament = self.engine_temperament.nocturne_law();
+        model
     }
 
     /// Select which built-in engine plays (also leaves VST/GS sources).
@@ -378,6 +401,9 @@ impl kwp {
                     if differs {
                         self.kbd.set_keymap(m);
                     }
+                }
+                if want != self.keymap.name {
+                    crate::config::update(|c| c.keymap = Some(self.keymap.name.clone()));
                 }
                 crate::log::log(format!(
                     "deferred: reloading user keymaps -> available={} · active={}",

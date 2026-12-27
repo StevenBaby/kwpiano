@@ -8,6 +8,8 @@ pub(super) fn run(
     _ctx: egui::Context,
     _state: Arc<PlayState>,
     _enabled: Arc<AtomicBool>,
+    _background_play: Arc<AtomicBool>,
+    _block_system_hotkeys: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     _pressed: Arc<PressedKeys>,
     _tx: Sender<KeyAction>,
@@ -26,13 +28,14 @@ pub(super) fn run(
     ctx: egui::Context,
     state: Arc<PlayState>,
     enabled: Arc<AtomicBool>,
+    background_play: Arc<AtomicBool>,
+    block_system_hotkeys: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     pressed: Arc<PressedKeys>,
     tx: Sender<KeyAction>,
     mut keymap: KeyMap,
     map_rx: Receiver<KeyMap>,
 ) {
-    use hook::Hook;
     use win::*;
 
     // 1 ms Sleep granularity for this process + Pro Audio scheduling class.
@@ -41,22 +44,18 @@ pub(super) fn run(
     }
     crate::audio::ensure_pro_audio_thread();
 
-    // Distinguish main Enter from numpad Enter (best effort; if the hook
-    // cannot be installed both Enters fall back to the main-Enter mapping).
-    let enter_hook = Hook::install();
-    if enter_hook.is_none() {
-        crate::log::log("keyboard hook unavailable: numpad Enter will act as main Enter");
-    }
-    let mut raw_kbd = raw_input::RawKeyboards::open();
-    if raw_kbd.is_none() {
-        crate::log::log("raw keyboard device tracking unavailable; using generic PC keyboard");
-    }
+    // The low-level hook is installed on the UI thread by main.rs / kwpiano::new;
+    // this thread only reads its Enter state through globals.
+    // Raw keyboard device tracking is only needed while MIDI IN logging is on,
+    // and must be off while system-hotkey blocking is enabled (raw keyboard
+    // registration suppresses low-level hook callbacks while we are focused).
+    let mut raw_kbd: Option<raw_input::RawKeyboards> = None;
 
     let mut tables = Tables::build(&keymap);
     let mut down_state: Vec<bool> = vec![false; tables.watch.len()];
 
     let pid = unsafe { GetCurrentProcessId() };
-    let mut held: Vec<(u16, u8)> = Vec::with_capacity(16); // (vk, sounding note)
+    let mut held: Vec<(u16, u8, i8)> = Vec::with_capacity(16); // (vk, sounding note, input channel)
     let mut note_refs = [0u16; 128]; // several keys can share one note
     let mut sustain_held = false;
     let mut sustain_vk: Option<u16> = None;
@@ -80,29 +79,26 @@ pub(super) fn run(
         }
     };
 
-    // Physical key state; Enter keys come from the low-level hook when present.
-    let is_down = |vk: u16| -> bool {
-        if enter_hook.is_some() {
-            if let Some(b) = hook::enter_state(vk) {
-                return b;
-            }
-        }
-        key_down(vk)
-    };
-
     loop {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        if crate::midi::midi_log_in_enabled()
-            && let Some(r) = raw_kbd.as_mut()
-        {
+        let block_setting_now = block_system_hotkeys.load(Ordering::Relaxed);
+        let want_raw_kbd = crate::midi::midi_log_in_enabled() && !block_setting_now;
+        if want_raw_kbd && raw_kbd.is_none() {
+            raw_kbd = raw_input::RawKeyboards::open();
+            if raw_kbd.is_none() {
+                crate::log::log(
+                    "raw keyboard device tracking unavailable; using generic PC keyboard",
+                );
+            }
+        } else if !want_raw_kbd && raw_kbd.is_some() {
+            raw_kbd = None;
+            crate::keys::unregister_raw_keyboard_input();
+        }
+        if let Some(r) = raw_kbd.as_mut() {
             r.poll();
         }
-        if let Some(h) = &enter_hook {
-            h.pump();
-        }
-
         // Hot-swap the keymap when the user picks another one.
         if let Ok(new_map) = map_rx.try_recv() {
             // Drain any newer map, keep the latest one.
@@ -123,10 +119,17 @@ pub(super) fn run(
         }
 
         let fg = app_is_foreground(pid);
-        let active = fg && enabled.load(Ordering::Relaxed);
+        let bg_play = background_play.load(Ordering::Relaxed);
+        let active = (fg || bg_play) && enabled.load(Ordering::Relaxed);
+        // Foreground: block system shortcut combinations (Win, Alt+Tab,
+        // Ctrl+Esc, Alt+F4, …) while normal keys still reach the app.
+        // Background: block only the Windows keys globally while the setting
+        // stays on so the Start menu cannot open or steal focus.
+        let block_setting = block_system_hotkeys.load(Ordering::Relaxed);
+        hook::set_block(block_setting && fg, block_setting);
         if fg != foreground {
             foreground = fg;
-            if !fg && (!held.is_empty() || sustain_held) {
+            if !fg && !bg_play && (!held.is_empty() || sustain_held) {
                 // Window lost focus: release everything we were holding (a
                 // latched Sustain switch stays on until toggled off).
                 release_all(&shared, &mut held, &mut note_refs);
@@ -150,9 +153,36 @@ pub(super) fn run(
             || key_down(VK_LMENU)
             || key_down(VK_RMENU);
 
+        // Physical key highlights for every computer-keyboard key, mapped or
+        // not. Poll the full virtual-key range so blank/unmapped keycaps still
+        // animate while the keyboard is active.
+        let mut new_mask = [0u64; 4];
+        if active {
+            for vk in 8u16..=254 {
+                let down = if hook::is_installed() && raw_kbd.is_none() {
+                    hook::enter_state(vk).unwrap_or_else(|| key_down(vk))
+                } else {
+                    key_down(vk)
+                };
+                if down {
+                    new_mask[(vk >> 6) as usize & 3] |= 1u64 << (vk & 63);
+                }
+            }
+        }
+        if new_mask != pressed.mask() {
+            pressed.replace(new_mask);
+            wake(&ctx);
+        }
+
         for i in 0..tables.watch.len() {
             let vk = tables.watch[i];
-            let down = is_down(vk);
+            // Enter states come from the low-level hook, except while raw
+            // keyboard input is registered (it suppresses hook callbacks).
+            let down = if hook::is_installed() && raw_kbd.is_none() {
+                hook::enter_state(vk).unwrap_or_else(|| key_down(vk))
+            } else {
+                key_down(vk)
+            };
             let was = down_state[i];
             if down == was {
                 continue;
@@ -167,7 +197,6 @@ pub(super) fn run(
                 if blocked {
                     continue;
                 }
-                pressed.set(vk, true);
                 if let Some(f) = tables.func[vk as usize] {
                     match f.kind {
                         FuncKind::Sustain => {
@@ -256,12 +285,18 @@ pub(super) fn run(
                     }
                 } else if let Some((off, ch)) = tables.note[vk as usize] {
                     let ch = state.map_channel(ch);
+                    let ch_id = if ch == 0 {
+                        crate::synth::channel_notes::LEFT_HAND_CHANNEL
+                    } else {
+                        crate::synth::channel_notes::RIGHT_HAND_CHANNEL
+                    };
                     let n = 60 + state.octave(ch) * 12 + off + state.key_sig();
                     if !(NOTE_MIN as i32..=NOTE_MAX as i32).contains(&n) {
                         continue;
                     }
                     let n = n as u8;
                     let vel = state.velocity(ch).clamp(1, 127) as u8;
+                    crate::synth::channel_notes::note_on(ch_id, n);
                     if note_refs[n as usize] == 0 {
                         let msg = SynthMsg::NoteOn { note: n, vel };
                         if crate::midi::midi_log_in_enabled() {
@@ -274,17 +309,17 @@ pub(super) fn run(
                         shared.send(msg);
                     }
                     note_refs[n as usize] += 1;
-                    held.push((vk, n));
+                    held.push((vk, n, ch_id));
                     wake(&ctx);
                 }
             } else {
-                pressed.set(vk, false);
                 if let Some(f) = tables.func[vk as usize] {
                     if f.kind == FuncKind::Sustain {
                         sustain_held = false;
                     }
-                } else if let Some(pos) = held.iter().position(|&(v, _)| v == vk) {
-                    let (_, n) = held.swap_remove(pos);
+                } else if let Some(pos) = held.iter().position(|&(v, _, _)| v == vk) {
+                    let (_, n, ch) = held.swap_remove(pos);
+                    crate::synth::channel_notes::note_off(ch, n);
                     note_refs[n as usize] = note_refs[n as usize].saturating_sub(1);
                     if note_refs[n as usize] == 0 {
                         let msg = SynthMsg::NoteOff { note: n };
@@ -340,6 +375,7 @@ pub(super) fn run(
         }
         thread::sleep(Duration::from_millis(if fg { 1 } else { 4 }));
     }
+    hook::set_block(false, false);
     release_all(&shared, &mut held, &mut note_refs);
     pressed.clear();
     if last_sustain_sent {
@@ -349,8 +385,9 @@ pub(super) fn run(
 
 /// Send NoteOff for every note held by the keyboard thread (reference counted).
 #[cfg(windows)]
-fn release_all(shared: &SynthShared, held: &mut Vec<(u16, u8)>, note_refs: &mut [u16; 128]) {
-    for (_, n) in held.drain(..) {
+fn release_all(shared: &SynthShared, held: &mut Vec<(u16, u8, i8)>, note_refs: &mut [u16; 128]) {
+    for (_, n, ch) in held.drain(..) {
+        crate::synth::channel_notes::note_off(ch, n);
         note_refs[n as usize] = note_refs[n as usize].saturating_sub(1);
     }
     for (n, count) in note_refs.iter_mut().enumerate() {

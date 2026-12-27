@@ -16,7 +16,15 @@ impl kwp {
         let mut click_play = false;
         let mut click_stop = false;
         let mut click_loop = false;
+        let mut click_save = false;
+        let mut click_save_as = false;
         let loop_on = crate::song::loop_enabled();
+        let save_enabled = !recording
+            && last.as_ref().is_some_and(|(p, _, _)| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("fpm"))
+            });
 
         let old_spacing = ui.spacing().item_spacing.x;
         ui.spacing_mut().item_spacing.x = 3.0 * s;
@@ -83,8 +91,53 @@ impl kwp {
             click_record = true;
         }
 
-        // Independent open button, slightly separated from the transport keys.
+        // Independent open + save buttons, slightly separated from the
+        // transport keys: visual order [open] [save] [record] [play] [stop] [loop].
         ui.add_space(4.0 * s);
+        let save_tip = if save_enabled {
+            lang.pick("保存 FPM 文件信息", "Save FPM metadata")
+        } else {
+            lang.pick(
+                "保存 FPM 文件信息（需要先打开 .fpm 文件）",
+                "Save FPM metadata (open a .fpm file first)",
+            )
+        };
+        let save_as_tip = if save_enabled {
+            lang.pick("另存为 FPM 文件…", "Save FPM as…")
+        } else {
+            lang.pick(
+                "另存为 FPM 文件…（需要先打开 .fpm 文件）",
+                "Save FPM as… (open a .fpm file first)",
+            )
+        };
+        if self.show_save_as_button
+            && transport_button(
+                ui,
+                s,
+                TransportIcon::SaveAs,
+                false,
+                save_enabled,
+                &save_as_tip,
+                &pal,
+            )
+            .clicked()
+        {
+            click_save_as = true;
+        }
+        if self.show_save_button
+            && transport_button(
+                ui,
+                s,
+                TransportIcon::Save,
+                false,
+                save_enabled,
+                &save_tip,
+                &pal,
+            )
+            .clicked()
+        {
+            click_save = true;
+        }
         let open_tip = lang.pick("打开录音文件…", "Open recording…");
         if transport_button(
             ui,
@@ -104,6 +157,13 @@ impl kwp {
 
         if click_open {
             self.song_pick_and_play();
+        } else if click_save {
+            match crate::song::save_song_meta() {
+                Ok(()) => {}
+                Err(e) => crate::log::log(format!("song: save fpm metadata failed: {e}")),
+            }
+        } else if click_save_as {
+            self.song_save_meta_as();
         } else if click_record {
             if recording {
                 self.song_stop_recording_and_save();
@@ -141,6 +201,8 @@ impl kwp {
 #[derive(Clone, Copy)]
 enum TransportIcon {
     Open,
+    Save,
+    SaveAs,
     Record,
     Play,
     Pause,
@@ -171,6 +233,8 @@ fn transport_button(
 
     let accent = match icon {
         TransportIcon::Open => pal.text,
+        TransportIcon::Save => pal.text,
+        TransportIcon::SaveAs => pal.text,
         TransportIcon::Record => pal.red,
         TransportIcon::Play => pal.green,
         TransportIcon::Pause => pal.accent,
@@ -219,6 +283,43 @@ fn transport_button(
             let slot =
                 Rect::from_center_size(Pos2::new(c.x, c.y + 1.6 * s), Vec2::new(7.6 * s, 1.4 * s));
             p.rect_filled(slot, cr(0.7 * s), bg);
+        }
+        TransportIcon::Save | TransportIcon::SaveAs => {
+            let save_as = matches!(icon, TransportIcon::SaveAs);
+            let cx = if save_as { c.x - 1.8 * s } else { c.x };
+            // Small floppy-disk glyph.
+            let body = Rect::from_center_size(Pos2::new(cx, c.y), Vec2::new(9.6 * s, 9.6 * s));
+            p.rect_filled(body, cr(1.2 * s), col);
+            let label = Rect::from_min_size(
+                Pos2::new(cx - 3.4 * s, c.y - 4.8 * s),
+                Vec2::new(6.8 * s, 3.0 * s),
+            );
+            p.rect_filled(label, cr(0.5 * s), bg);
+            let shutter = Rect::from_center_size(
+                Pos2::new(cx + 2.9 * s, c.y - 3.0 * s),
+                Vec2::new(1.8 * s, 3.6 * s),
+            );
+            p.rect_filled(shutter, cr(0.3 * s), col);
+            let slot =
+                Rect::from_center_size(Pos2::new(cx, c.y + 2.4 * s), Vec2::new(5.4 * s, 3.4 * s));
+            p.rect_filled(slot, cr(0.4 * s), bg);
+            if save_as {
+                // Small right-pointing arrow marks "Save As".
+                let ax = c.x + 2.4 * s;
+                p.add(egui::Shape::line(
+                    vec![Pos2::new(ax - 0.2 * s, c.y), Pos2::new(ax + 3.7 * s, c.y)],
+                    Stroke::new(1.4 * s, col),
+                ));
+                p.add(egui::Shape::convex_polygon(
+                    vec![
+                        Pos2::new(ax + 2.2 * s, c.y - 2.0 * s),
+                        Pos2::new(ax + 4.8 * s, c.y),
+                        Pos2::new(ax + 2.2 * s, c.y + 2.0 * s),
+                    ],
+                    col,
+                    Stroke::NONE,
+                ));
+            }
         }
         TransportIcon::Record => {
             p.circle_filled(c, 4.0 * s, col);

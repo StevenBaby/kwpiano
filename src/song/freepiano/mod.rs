@@ -14,6 +14,6 @@ mod recording;
 #[cfg(test)]
 mod tests;
 
-pub use event::load_fpm;
+pub use event::{load_fpm, save_fpm};
 pub use playback::compile_playback;
 pub(crate) use recording::write_recording;

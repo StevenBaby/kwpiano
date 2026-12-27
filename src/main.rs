@@ -321,5 +321,17 @@ fn main() -> eframe::Result<()> {
         }),
     );
     ui::wait_exit_cleanup();
-    run_result
+    let exit_code = match &run_result {
+        Ok(()) => 0,
+        Err(e) => {
+            log::log(format!("shutdown: eframe returned error: {e}"));
+            1
+        }
+    };
+    // Exit immediately once the window state and VST state have been flushed.
+    // Dropping the audio engine / VST handles here can block indefinitely in
+    // third-party driver or plug-in teardown, leaving a hidden zombie process
+    // that blocks the single-instance guard on the next launch.
+    log::log(format!("shutdown: forcing process exit (code {exit_code})"));
+    std::process::exit(exit_code);
 }

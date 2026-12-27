@@ -1,13 +1,15 @@
 mod about;
 mod advanced;
 mod channels;
+mod engine;
+mod file;
 mod interface;
 mod io;
 mod sound;
 
 use super::*;
 
-const SETTINGS_W: f32 = 520.0;
+const SETTINGS_W: f32 = 540.0;
 const SETTINGS_H: f32 = 620.0;
 
 impl kwp {
@@ -69,6 +71,8 @@ impl kwp {
                                 (SettingsTab::Audio, "音频", "Audio"),
                                 (SettingsTab::Midi, "MIDI", "MIDI"),
                                 (SettingsTab::Sound, "声音", "Sound"),
+                                (SettingsTab::Engine, "引擎", "Engine"),
+                                (SettingsTab::File, "文件", "File"),
                                 (SettingsTab::Channels, "通道", "Channels"),
                                 (SettingsTab::Interface, "界面", "Interface"),
                                 (SettingsTab::Advanced, "高级", "Advanced"),
@@ -120,6 +124,8 @@ impl kwp {
                             SettingsTab::Audio => self.settings_tab_audio(ui, scroll_h),
                             SettingsTab::Midi => self.settings_tab_midi(ui, scroll_h),
                             SettingsTab::Sound => self.settings_tab_sound(ui, scroll_h),
+                            SettingsTab::Engine => self.settings_tab_engine(ui, scroll_h),
+                            SettingsTab::File => self.settings_tab_file(ui, scroll_h),
                             SettingsTab::Channels => self.settings_tab_channels(ui, scroll_h),
                             SettingsTab::Interface => self.settings_tab_interface(ui, scroll_h),
                             SettingsTab::Advanced => self.settings_tab_advanced(ui, scroll_h),

@@ -64,7 +64,7 @@ fn check_layout(
 
 #[test]
 fn compact61_layout_shape_and_notes() {
-    let map = keymap::freepiano_map();
+    let map = keymap::kwpiano_map();
     let mut keys = Vec::new();
     let u = build_layout(
         rect(),
@@ -87,7 +87,7 @@ fn compact61_layout_shape_and_notes() {
 
 #[test]
 fn full104_layout_shape_and_notes() {
-    let map = keymap::freepiano_map();
+    let map = keymap::kwpiano_map();
     // Typical render area at the default 1240 px window width.
     let mut keys = Vec::new();
     let area = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(1240.0, 314.0));
@@ -160,8 +160,8 @@ fn full104_layout_shape_and_notes() {
 }
 
 #[test]
-fn full104_layout_follows_freepiano_keymap() {
-    let map = keymap::freepiano_map();
+fn full104_layout_follows_kwpiano_keymap() {
+    let map = keymap::kwpiano_map();
     let mut keys = Vec::new();
     build_layout(
         rect(),
@@ -171,7 +171,7 @@ fn full104_layout_follows_freepiano_keymap() {
         &map,
         &mut keys,
     );
-    // Every FreePiano keymap key appears on the 104-key board with its note.
+    // Every kwpiano keymap key appears on the 104-key board with its note.
     for (&vk, &(off, _vel)) in &map.notes {
         let found: Vec<&LayoutKey> = keys
             .iter()
@@ -230,7 +230,7 @@ fn layout_notes_follow_a_custom_keymap() {
 
 #[test]
 fn octave_range_keeps_every_note_in_range() {
-    let map = keymap::freepiano_map();
+    let map = keymap::kwpiano_map();
     let mut keys = Vec::new();
     for layout in KeyboardLayout::ALL {
         let expect = if layout == KeyboardLayout::Full104 {
@@ -279,7 +279,7 @@ fn chord_symbols_from_active_notes() {
         st
     };
     assert_eq!(chord_symbol(&snap(&[])), "—");
-    assert_eq!(chord_symbol(&snap(&[60])), "C");
+    assert_eq!(chord_symbol(&snap(&[60])), "—");
     assert_eq!(chord_symbol(&snap(&[60, 64, 67])), "C");
     assert_eq!(chord_symbol(&snap(&[57, 60, 64])), "Am");
     assert_eq!(chord_symbol(&snap(&[52, 55, 60])), "C/E"); // first inversion
@@ -289,11 +289,18 @@ fn chord_symbols_from_active_notes() {
     assert_eq!(chord_symbol(&snap(&[54, 57, 60])), "F#dim");
     assert_eq!(chord_symbol(&snap(&[60, 67])), "C5");
     assert_eq!(chord_symbol(&snap(&[60, 61, 67])), "—");
+    assert_eq!(chord_degree("C", 0), "I");
+    assert_eq!(chord_degree("Am", 0), "vi");
+    assert_eq!(chord_degree("G7", 0), "V7");
+    assert_eq!(chord_degree("Cmaj7", 0), "Imaj7");
+    assert_eq!(chord_degree("C/E", 0), "I/iii");
+    assert_eq!(chord_degree("D", 2), "I");
+    assert_eq!(chord_degree("C", 2), "bVII");
 }
 
 #[test]
 fn key_signature_transposes_and_relabels() {
-    let map = keymap::freepiano_map();
+    let map = keymap::kwpiano_map();
     let mut keys = Vec::new();
     // Key = D (index 2): every sounding note moves +2 semitones.
     let u = build_layout(
@@ -320,6 +327,10 @@ fn key_signature_transposes_and_relabels() {
 fn jianpu_labels_and_style_keys() {
     assert_eq!(jianpu_label(60, 60), ("1", 4)); // C4
     assert_eq!(jianpu_label(61, 60), ("#1", 4)); // C#4
+    assert_eq!(jianpu_label(63, 60), ("b3", 4)); // Eb4 (lowered degree 3)
+    assert_eq!(jianpu_label(68, 60), ("b6", 4)); // Ab4 (lowered degree 6)
+    assert_eq!(jianpu_label(70, 60), ("b7", 4)); // Bb4 (lowered degree 7)
+    assert_eq!(jianpu_label(65, 62), ("b3", 4)); // F4 in D major = lowered 3
     assert_eq!(jianpu_label(62, 60), ("2", 4));
     assert_eq!(jianpu_label(64, 60), ("3", 4));
     assert_eq!(jianpu_label(65, 60), ("4", 4));
@@ -394,6 +405,9 @@ fn jianpu_labels_and_style_keys() {
         ("3", 4)
     );
     assert_eq!(jianpu_label(61, 60), ("#1", 4)); // C#4 fixed: #1
+    assert_eq!(solfege_label(63, 60), ("bMi", 4));
+    assert_eq!(solfege_label(68, 60), ("bLa", 4));
+    assert_eq!(solfege_label(70, 60), ("bSi", 4));
     assert_eq!(jianpu_label(55, 60), ("5", 3)); // G3, octave dot below
     // Solfège syllables: movable 唱名 follows the selected key; fixed 固定唱名
     // always anchors C = Do.

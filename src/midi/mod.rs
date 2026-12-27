@@ -350,6 +350,16 @@ fn connect_outcome(
                 }
             }
             if let Some(msg) = parse_midi(bytes) {
+                let ch = crate::synth::channel_notes::MIDI_INPUT_CHANNEL;
+                match msg {
+                    SynthMsg::NoteOn { note, vel } if vel > 0 => {
+                        crate::synth::channel_notes::note_on(ch, note);
+                    }
+                    SynthMsg::NoteOn { note, .. } | SynthMsg::NoteOff { note } => {
+                        crate::synth::channel_notes::note_off(ch, note);
+                    }
+                    _ => {}
+                }
                 log_input_msg(&name_for_log, msg, Some(bytes), None);
                 if first_msg.swap(false, Ordering::Relaxed) {
                     log::log(format!("MIDI activity from {name_for_log}: {msg:?}"));

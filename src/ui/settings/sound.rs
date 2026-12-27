@@ -33,10 +33,16 @@ impl kwp {
                     .map(|i| i.kind_badge())
                     .unwrap_or("VST");
                 let dim_col = self.pal.dim;
-                egui::ComboBox::from_id_salt("settings-preset")
-                    .width(ui.available_width())
-                    .selected_text(self.sound_label())
-                    .show_ui(ui, |ui| {
+                let sound_resp = ui
+                    .add_sized(
+                        [ui.available_width(), 26.0],
+                        egui::Button::new(self.sound_label()),
+                    )
+                    .on_hover_text(self.lang.pick("单击选择音色", "Click to choose a sound"));
+                egui::Popup::menu(&sound_resp)
+                    .id(egui::Id::unique("kwpiano-settings-sound-menu"))
+                    .show(|ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         ui.label(
                             egui::RichText::new(self.lang.pick("内置音色", "Built-in sounds"))
                                 .size(10.5)
@@ -332,35 +338,6 @@ impl kwp {
                     if toggle_editor {
                         self.toggle_vst_editor();
                     }
-                }
-                ui.add_space(8.0);
-
-                // ---- Prelude engine controls
-                if ui
-                    .button(
-                        self.lang
-                            .pick("前奏 · 引擎设置…", "Prelude · Engine Settings…"),
-                    )
-                    .on_hover_text(
-                        self.lang
-                            .pick("打开前奏引擎控制界面", "Open the Prelude engine controls"),
-                    )
-                    .clicked()
-                {
-                    self.open_prelude_window(ui.ctx());
-                }
-                if ui
-                    .button(
-                        self.lang
-                            .pick("夜曲 · 引擎设置…", "Nocturne · Engine Settings…"),
-                    )
-                    .on_hover_text(
-                        self.lang
-                            .pick("打开夜曲引擎控制界面", "Open the Nocturne engine controls"),
-                    )
-                    .clicked()
-                {
-                    self.open_nocturne_window(ui.ctx());
                 }
                 ui.add_space(8.0);
 

@@ -56,7 +56,7 @@ use crate::midi::MidiEngine;
 use crate::synth::gs::GsEngine;
 use crate::synth::{
     BuiltinEngine, NOTE_MAX, NOTE_MIN, NocturnePreset, PRESET_COUNT, PreludeParams, PreludePatch,
-    Preset, StatusSnapshot, SynthMsg, SynthShared,
+    Preset, StatusSnapshot, SynthMsg, SynthShared, Temperament,
 };
 use crate::vst::{VstEntry, VstHandle, VstKind};
 
@@ -101,6 +101,10 @@ pub struct kwp {
     show_prelude: bool,
     center_prelude: bool,
     builtin_engine: BuiltinEngine,
+    /// Global built-in-engine tuning (Engine settings tab).
+    engine_a4: f32,
+    engine_temperament: Temperament,
+    engine_tuning_dirty: bool,
     prelude_params: PreludeParams,
     prelude_patches: [PreludePatch; PRESET_COUNT],
     /// Active user Prelude engine model (when Some, `preset` is Custom and
@@ -166,6 +170,7 @@ pub struct kwp {
     keys: Vec<LayoutKey>,
     piano_keys: Vec<PianoKey>,
     mouse_note: Option<u8>,
+    mouse_note_channel: Option<i8>,
     piano_note: Option<u8>,
     mouse_func: bool,
     mouse_sustain: bool,
@@ -199,6 +204,14 @@ pub struct kwp {
     /// Window position target for the next key dialog frame (moved near the
     /// right-clicked keycap).
     keymap_dialog_move_to: Option<Pos2>,
+    /// Inline editor for the current `.fpm` metadata header.
+    song_meta_editor: Option<SongMetaEditor>,
+    center_song_meta: bool,
+    /// Show Save / Save As buttons in the transport bar (default off).
+    show_save_button: bool,
+    show_save_as_button: bool,
+    /// Channel colours in slot order: -2 (all merged), -1 (MIDI), 0 (left), 1 (right).
+    channel_colors: [Color32; 4],
     /// Keygroup Copy settings clipboard (in-app).
     keygroup_clipboard: Option<PlayGroupState>,
     /// MIDI input channel filter (0 = all, 1..=16) and output channel (0..=15).
@@ -243,10 +256,17 @@ pub struct kwp {
     beep_filter_installed: bool,
     close_to_tray: bool,
     show_tray_icon: bool,
+    block_system_hotkeys: bool,
+    background_play: bool,
     allow_multiple_instances: bool,
     sustain_blink: bool,
     /// Seconds for sustained active-note/piano-key glow to disappear.
     active_note_decay: f32,
+    active_chord_decay: f32,
+    active_note_style: KeyLabelStyle,
+    chord_display_degree: bool,
+    /// Fading chord chips in slot order -2, -1, 0, 1.
+    chord_fade: [ChordFade; 4],
     log_midi_in: bool,
     log_midi_out: bool,
     context_menu_terminal: bool,
@@ -273,9 +293,80 @@ impl kwp {
         midi: MidiEngine,
     ) -> Self {
         midi.attach_ctx(cc.egui_ctx.clone());
+        crate::keys::unregister_raw_keyboard_input();
+        if crate::keys::install_keyboard_hook() {
+            crate::log::log(
+                "startup: keyboard raw input unregistered; keyboard hook installed on UI thread",
+            );
+        } else {
+            crate::log::log(
+                "startup: keyboard hook unavailable (numpad Enter + system shortcut blocking disabled)",
+            );
+        }
 
         crate::log::log("ui: kwp::new begin (reading config)");
         let cfg = crate::config::load();
+        let mut channel_colors = [
+            Color32::from_rgb(0xb0, 0x6c, 0xff), // -2: all channels merged
+            Color32::from_rgb(0x2b, 0x7f, 0xff), // -1: MIDI keyboard
+            Color32::from_rgb(0x21, 0xba, 0x45), // 0: left hand
+            Color32::from_rgb(0xf5, 0x9e, 0x0b), // 1: right hand
+        ];
+        let color_slot = |ch: i8| -> Option<usize> {
+            match ch {
+                -2 => Some(0),
+                -1 => Some(1),
+                0 => Some(2),
+                1 => Some(3),
+                _ => None,
+            }
+        };
+        if let Some(entries) = cfg.channels.as_ref() {
+            for e in entries {
+                if let Some(slot) = color_slot(e.channel)
+                    && let Some([r, g, b]) = e.color
+                {
+                    channel_colors[slot] = Color32::from_rgb(r, g, b);
+                }
+            }
+        } else {
+            // Migrate legacy separate colour fields.
+            if let Some(saved) = cfg.channel_colors.as_ref() {
+                for (i, slot) in channel_colors.iter_mut().enumerate().skip(1) {
+                    if let Some([r, g, b]) = saved.get(i - 1) {
+                        *slot = Color32::from_rgb(*r, *g, *b);
+                    }
+                }
+            }
+            if let Some([r, g, b]) = cfg.total_chord_color {
+                channel_colors[0] = Color32::from_rgb(r, g, b);
+            }
+        }
+        if cfg.channels.is_none() || cfg.channel_colors.is_some() || cfg.total_chord_color.is_some()
+        {
+            let entries: Vec<crate::config::ChannelColorEntry> = [-2i8, -1, 0, 1]
+                .into_iter()
+                .map(|ch| {
+                    let col = channel_colors[color_slot(ch).unwrap_or(0)];
+                    crate::config::ChannelColorEntry {
+                        channel: ch,
+                        color: Some([col.r(), col.g(), col.b()]),
+                    }
+                })
+                .collect();
+            crate::config::update(|c| {
+                c.channels = Some(entries);
+                c.channel_colors = None;
+                c.total_chord_color = None;
+            });
+        }
+        let engine_a4 = cfg.engine_a4.unwrap_or(440.0).clamp(415.0, 466.0);
+        let engine_temperament = cfg
+            .engine_temperament
+            .as_deref()
+            .and_then(Temperament::from_key)
+            .unwrap_or_default();
+        shared.set_tuning(engine_a4, engine_temperament);
         // Dark is the default theme; only an explicit "light" uses light mode.
         let dark = cfg.theme.as_deref() != Some("light");
 
@@ -318,6 +409,7 @@ impl kwp {
         let render_gpu = RenderGpu::from_key(cfg.render_gpu.as_deref());
         shared.set_reverb_scale(reverb);
         crate::song::set_loop_enabled(cfg.loop_playback.unwrap_or(false));
+        crate::song::set_playback_speed(cfg.playback_speed.unwrap_or(1.0));
         let builtin_engine = cfg
             .builtin_engine
             .as_deref()
@@ -348,11 +440,13 @@ impl kwp {
                 nocturne_custom_model = *model;
             }
         }
-        let start_model = if nocturne_preset == NocturnePreset::Custom {
+        let mut start_model = if nocturne_preset == NocturnePreset::Custom {
             nocturne_custom_model
         } else {
             crate::engine::nocturne::presets::factory(nocturne_preset)
         };
+        start_model.a4 = engine_a4 as f64;
+        start_model.temperament = engine_temperament.nocturne_law();
         shared.set_nocturne_model(start_model);
         let prelude_user_models = crate::engine::prelude_user::load_all();
         let prelude_user_active = cfg.prelude_user_model.as_deref().and_then(|name| {
@@ -413,7 +507,7 @@ impl kwp {
         let keymaps = keymap::bundled_maps();
         let keymap = keymap::pick_map(&keymaps, cfg.keymap.as_deref())
             .cloned()
-            .unwrap_or_else(keymap::freepiano_map);
+            .unwrap_or_else(keymap::kwpiano_map);
         crate::log::log(format!(
             "ui: bundled keymaps={} · selected={} ({} keys)",
             keymaps.len(),
@@ -422,7 +516,7 @@ impl kwp {
         ));
         let saved_keymap_name = cfg.keymap.clone();
         // Per-hand play state: octave shifts & velocities (defaults 0/0 and the
-        // map's base velocities, e.g. 80/100 for freepiano.map).
+        // map's base velocities, e.g. 80/100 for kwpiano.map).
         let octaves0 = [
             cfg.octave_left.unwrap_or(0).clamp(OCTAVE_MIN, OCTAVE_MAX),
             cfg.octave_right.unwrap_or(0).clamp(OCTAVE_MIN, OCTAVE_MAX),
@@ -525,16 +619,20 @@ impl kwp {
             kbd.set_hand_channel(0, h[0]);
             kbd.set_hand_channel(1, h[1]);
         }
+        kbd.set_background_play(cfg.background_play.unwrap_or(false));
+        kbd.set_block_system_hotkeys(cfg.block_system_hotkeys.unwrap_or(false));
         let sustain0 = cfg.sustain_latch.unwrap_or(false);
         if sustain0 {
             kbd.set_sustain_latch(true);
         }
         shared.set_sustain_lock(sustain0);
         crate::log::log(format!(
-            "ui: engines ready (preset={} · volume={:.2} · reverb={:.2} · theme={} · lang={} · qwerty={} · gs={} · vst_autoload={})",
+            "ui: engines ready (preset={} · volume={:.2} · reverb={:.2} · a4={:.1}Hz · temperament={} · theme={} · lang={} · qwerty={} · gs={} · vst_autoload={})",
             preset_name(preset, UiLang::En),
             volume,
             reverb,
+            engine_a4,
+            engine_temperament.key(),
             if dark { "dark" } else { "light" },
             lang.pick("zh", "en"),
             qwerty0,
@@ -562,6 +660,9 @@ impl kwp {
             show_prelude: false,
             center_prelude: false,
             builtin_engine,
+            engine_a4,
+            engine_temperament,
+            engine_tuning_dirty: false,
             prelude_params,
             prelude_patches,
             prelude_user_active,
@@ -613,6 +714,7 @@ impl kwp {
             keys: Vec::with_capacity(64),
             piano_keys: Vec::with_capacity(88),
             mouse_note: None,
+            mouse_note_channel: None,
             piano_note: None,
             mouse_func: false,
             mouse_sustain: false,
@@ -622,7 +724,7 @@ impl kwp {
                 .key_label_style
                 .as_deref()
                 .and_then(KeyLabelStyle::from_key)
-                .unwrap_or(KeyLabelStyle::Name),
+                .unwrap_or(KeyLabelStyle::Number),
             footer_menu: None,
             footer_dirty: false,
             kbd,
@@ -636,6 +738,11 @@ impl kwp {
             keymap_auto_apply: true,
             keymap_edit_dirty: false,
             keymap_dialog_move_to: None,
+            song_meta_editor: None,
+            center_song_meta: false,
+            show_save_button: cfg.show_save_button.unwrap_or(false),
+            show_save_as_button: cfg.show_save_as_button.unwrap_or(false),
+            channel_colors,
             keygroup_clipboard: None,
             midi_in_channel: midi_in_channel0,
             midi_out_channel: midi_out_channel0,
@@ -676,10 +783,20 @@ impl kwp {
             exit_cleanup_started: false,
             beep_filter_installed: false,
             close_to_tray: cfg.close_to_tray.unwrap_or(true),
-            show_tray_icon: cfg.show_tray_icon.unwrap_or(true),
+            show_tray_icon: cfg.show_tray_icon.unwrap_or(false),
+            block_system_hotkeys: cfg.block_system_hotkeys.unwrap_or(false),
+            background_play: cfg.background_play.unwrap_or(false),
             allow_multiple_instances: cfg.allow_multiple_instances.unwrap_or(false),
             sustain_blink: cfg.sustain_blink.unwrap_or(true),
             active_note_decay: cfg.active_note_decay.unwrap_or(0.7).clamp(0.2, 10.0),
+            active_chord_decay: cfg.active_chord_decay.unwrap_or(0.7).clamp(0.2, 10.0),
+            active_note_style: cfg
+                .active_note_style
+                .as_deref()
+                .and_then(KeyLabelStyle::from_key)
+                .unwrap_or_default(),
+            chord_display_degree: cfg.chord_display_style.as_deref() == Some("degree"),
+            chord_fade: std::array::from_fn(|_| ChordFade::default()),
             log_midi_in: cfg.log_midi_in.unwrap_or(false),
             log_midi_out: cfg.log_midi_out.unwrap_or(false),
             context_menu_terminal: cfg.context_menu_terminal.unwrap_or(false),

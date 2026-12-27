@@ -1,6 +1,6 @@
-//! FreePiano `.map` keymap files: parser, bundled maps and user keymap folder.
+//! kwpiano `.map` keymap files (FreePiano-compatible format): parser, bundled maps and user keymap folder.
 //!
-//! The format (keymap/freepiano.map) is a plain-text file:
+//! The format (keymap/kwpiano.map) is a plain-text file:
 //!
 //! ```text
 //! FreePiano 2.0
@@ -469,6 +469,7 @@ pub fn note_offset(name: &str) -> Option<i32> {
 
 /// The bundled maps (copied from `src/keymap/`, FreePiano 2.0 format).
 pub const BUNDLED_MAPS: &[(&str, &str)] = &[
+    ("kwpiano", include_str!("keymap/kwpiano.map")),
     ("freepiano", include_str!("keymap/freepiano.map")),
     ("flashpiano", include_str!("keymap/flashpiano.map")),
     ("idreampiano", include_str!("keymap/idreampiano.map")),
@@ -487,9 +488,10 @@ pub fn ensure_user_keymap_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// True when `name` is one of the built-in map names (freepiano / flashpiano /
-/// idreampiano). Older versions seeded copies of these into the user folder;
-/// they are not custom keymaps and are removed so only custom maps live there.
+/// True when `name` is one of the built-in map names (kwpiano / freepiano /
+/// flashpiano / idreampiano). Older versions seeded copies of these into the
+/// user folder; they are not custom keymaps and are removed so only custom
+/// maps live there.
 fn is_bundled_name(name: &str) -> bool {
     BUNDLED_MAPS
         .iter()
@@ -563,7 +565,7 @@ pub fn available_maps() -> Vec<KeyMap> {
 }
 
 /// Pick the map called `name` (case-insensitive) from `maps`, else the first
-/// map (preferring freepiano, else whatever exists).
+/// map (preferring kwpiano, else whatever exists).
 pub fn pick_map<'a>(maps: &'a [KeyMap], name: Option<&str>) -> Option<&'a KeyMap> {
     if let Some(n) = name {
         if let Some(m) = maps.iter().find(|m| m.name.eq_ignore_ascii_case(n)) {
@@ -571,13 +573,13 @@ pub fn pick_map<'a>(maps: &'a [KeyMap], name: Option<&str>) -> Option<&'a KeyMap
         }
     }
     maps.iter()
-        .find(|m| m.name == "freepiano")
+        .find(|m| m.name.eq_ignore_ascii_case("kwpiano"))
         .or_else(|| maps.first())
 }
 
-/// The bundled FreePiano default map (used by tests / fallback).
-pub fn freepiano_map() -> KeyMap {
-    KeyMap::parse("freepiano", BUNDLED_MAPS[0].1).expect("bundled freepiano.map parses")
+/// The bundled kwpiano default map (used by tests / fallback).
+pub fn kwpiano_map() -> KeyMap {
+    KeyMap::parse("kwpiano", BUNDLED_MAPS[0].1).expect("bundled kwpiano.map parses")
 }
 
 /// Canonical FreePiano `.map` key name for a Windows virtual-key code.

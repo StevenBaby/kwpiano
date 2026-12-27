@@ -37,10 +37,20 @@ pub(super) enum SettingsTab {
     Audio,
     Midi,
     Sound,
+    Engine,
+    File,
     Channels,
     Interface,
     Advanced,
     About,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct SongMetaEditor {
+    pub title: String,
+    pub author: String,
+    pub comment: String,
+    pub instrument: String,
 }
 
 /// Active tab in the VST plug-in manager window.
@@ -373,13 +383,23 @@ impl KeyLabelStyle {
 pub(super) struct LayoutKey {
     /// Sounding note (C4 = 60) when this key is mapped; None for decoration / function keys.
     pub(super) note: Option<u8>,
+    /// Logical input channel (-1 MIDI, 0 left, 1 right) for mapped keys.
+    pub(super) channel: Option<i8>,
     /// Function action (octave / velocity for hand 0 or 1, sustain pedal) or None.
     pub(super) func: Option<KeyFunc>,
     pub(super) rect: Rect,
     pub(super) label: &'static str,
-    /// Windows virtual-key code (drives the FreePiano keymap lookup + tests).
+    /// Windows virtual-key code (drives the kwpiano keymap lookup + tests).
     #[allow(dead_code)]
     pub(super) vk: u16,
+}
+
+/// Fade-out state of one chord chip slot (-2 all merged, -1 MIDI, 0 left, 1 right).
+#[derive(Clone, Default)]
+pub(super) struct ChordFade {
+    pub(super) label: String,
+    pub(super) bass: u8,
+    pub(super) alpha: f32,
 }
 
 /// One key of the 88-key piano at the bottom.

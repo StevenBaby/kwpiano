@@ -64,6 +64,14 @@ impl kwp {
     ) {
         let pal = self.pal;
         let accent = pal.accent;
+        let active = crate::synth::channel_notes::active_channels();
+        let last = crate::synth::channel_notes::last_channels();
+        let mut note_colors = [accent; 128];
+        for n in 0..128 {
+            if let Some(ch) = active[n].or(last[n]) {
+                note_colors[n] = self.channel_color(ch);
+            }
+        }
         let (rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), card_h), Sense::hover());
         let p = ui.painter_at(rect);
@@ -208,7 +216,7 @@ impl kwp {
                 if h <= 0.015 {
                     continue;
                 }
-                let tint = vel_tint(accent, va);
+                let tint = self.velocity_color(note_colors[k.note as usize], va);
                 let cx = (k.top[0].x + k.top[1].x + k.top[2].x + k.top[3].x) * 0.25;
                 let key_w = ((k.top[1].x - k.top[0].x) + (k.top[2].x - k.top[3].x)) * 0.5;
                 let seg_w = key_w * if k.black { 0.75 } else { 0.82 };
@@ -233,7 +241,7 @@ impl kwp {
                 if h <= 0.015 {
                     continue;
                 }
-                let tint = vel_tint(accent, va);
+                let tint = self.velocity_color(note_colors[k.note as usize], va);
                 let seg_w = ww * if k.black { 0.45 } else { 0.78 };
                 let cx = k.rect.center().x;
                 let r = Rect::from_min_max(
@@ -286,7 +294,7 @@ impl kwp {
             if h <= 0.015 {
                 continue;
             }
-            let tint = vel_tint(accent, va);
+            let tint = self.velocity_color(note_colors[k.note as usize], va);
             soft_glow(
                 &p,
                 k.rect.expand(1.5 * s),
@@ -312,7 +320,7 @@ impl kwp {
             let raw_h = self.heat[k.note as usize];
             let va = vel_alpha(snap, k.note);
             let h = raw_h * va;
-            let tint = vel_tint(accent, va);
+            let tint = self.velocity_color(note_colors[k.note as usize], va);
             let mut fill = mix_color(wk_base, tint, h * 0.90);
             if hover == Some(k.note) && raw_h < 0.05 {
                 fill = mix_color(fill, accent, 0.12);
@@ -371,7 +379,7 @@ impl kwp {
             let raw_h = self.heat[k.note as usize];
             let va = vel_alpha(snap, k.note);
             let h = raw_h * va;
-            let tint = vel_tint(accent, va);
+            let tint = self.velocity_color(note_colors[k.note as usize], va);
             let sh = Rect::from_min_max(
                 Pos2::new(r.left() - 1.5 * s, r.top() + 1.0 * s),
                 Pos2::new(r.right() + 1.5 * s, r.bottom() + 4.0 * s),
@@ -424,6 +432,14 @@ impl kwp {
     /// keys with bevel shading, soft black-key shadows and lit faces.
     fn paint_piano_3d(&self, p: &egui::Painter, s: f32, hover: Option<u8>, snap: &StatusSnapshot) {
         let accent = self.pal.accent;
+        let active = crate::synth::channel_notes::active_channels();
+        let last = crate::synth::channel_notes::last_channels();
+        let mut note_colors = [accent; 128];
+        for n in 0..128 {
+            if let Some(ch) = active[n].or(last[n]) {
+                note_colors[n] = self.channel_color(ch);
+            }
+        }
         let (wk_top, wk_front, bk_top, bk_front, bk_side) = if self.dark {
             (
                 Color32::from_rgb(0xf2, 0xf5, 0xfa),
@@ -450,7 +466,7 @@ impl kwp {
             let raw_h = self.heat[k.note as usize].clamp(0.0, 1.0);
             let va = vel_alpha(snap, k.note);
             let h = raw_h * va;
-            let tint = vel_tint(accent, va);
+            let tint = self.velocity_color(note_colors[k.note as usize], va);
             let mut top_fill = mix_color(wk_top, tint, h * 0.88);
             if hover == Some(k.note) && raw_h < 0.05 {
                 top_fill = mix_color(top_fill, accent, 0.10);
@@ -527,7 +543,7 @@ impl kwp {
             let raw_h = self.heat[k.note as usize].clamp(0.0, 1.0);
             let va = vel_alpha(snap, k.note);
             let h = raw_h * va;
-            let tint = vel_tint(accent, va);
+            let tint = self.velocity_color(note_colors[k.note as usize], va);
             let mut top_fill = mix_color(bk_top, tint, h * 0.92);
             if hover == Some(k.note) && raw_h < 0.05 {
                 top_fill = mix_color(top_fill, accent, 0.16);
@@ -644,17 +660,6 @@ fn rounded_quad_points(q: [Pos2; 4], radii: [f32; 4]) -> Vec<Pos2> {
 fn vel_alpha(snap: &StatusSnapshot, note: u8) -> f32 {
     let v = snap.vels[note as usize];
     if v == 0 { 1.0 } else { v as f32 / 127.0 }
-}
-
-/// High velocity shifts the highlight from the normal accent to a clearly
-/// deeper, darker shade of the same hue.
-fn vel_tint(accent: Color32, vel_a: f32) -> Color32 {
-    let deep = Color32::from_rgb(
-        (accent.r() as f32 * 0.45) as u8,
-        (accent.g() as f32 * 0.45) as u8,
-        (accent.b() as f32 * 0.65) as u8,
-    );
-    mix_color(accent, deep, vel_a.clamp(0.0, 1.0))
 }
 
 fn fill_rounded_quad(p: &egui::Painter, q: [Pos2; 4], radii: [f32; 4], fill: Color32) {

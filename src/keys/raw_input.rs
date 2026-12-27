@@ -393,3 +393,20 @@ fn fallback_name(path: &str) -> String {
     }
     "PC keyboard".to_string()
 }
+
+/// Remove raw keyboard input registration for the whole process.  Registering
+/// a keyboard raw-input target causes Windows to stop delivering low-level
+/// keyboard-hook callbacks while our own window is in the foreground, which
+/// breaks system-hotkey blocking and the numpad-Enter hook.  (winit registers
+/// keyboard raw input at event-loop creation; call this after it.)
+pub(super) fn unregister_raw_keyboard() {
+    unsafe {
+        let rid = RAWINPUTDEVICE {
+            usUsagePage: 0x01,
+            usUsage: 0x06,
+            dwFlags: RIDEV_REMOVE,
+            hwndTarget: ptr::null_mut(),
+        };
+        RegisterRawInputDevices(&rid, 1, std::mem::size_of::<RAWINPUTDEVICE>() as UINT);
+    }
+}

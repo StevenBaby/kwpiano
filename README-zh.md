@@ -16,7 +16,7 @@ kwpiano 是一个面向 Windows 的钢琴演奏与练习工具：打开即弹，
 - **用户引擎模型**：在 Prelude / Nocturne 引擎窗口中可以把调好的音色保存为自定义引擎，支持载入、保存、另存为和清除。
 - **VST 插件音源**：支持 VST3、VST2 64 位和 VST2 32 位乐器插件，内置插件管理器、插件编辑器、插件状态自动保存与恢复。
 - **系统音源**：支持 Microsoft GS Wavetable Synth。
-- **自由键位**：电脑键盘 104 键 / 61 键两种视觉布局，左右手分区演奏；可导入 FreePiano `.map` 映射，并在界面中可视化编辑键位、通道、力度、八度、曲调和特殊功能。
+- **自由键位**：电脑键盘 104 键 / 61 键两种视觉布局，左右手分区演奏；可导入 kwpiano `.map` 映射（兼容 FreePiano 格式），并在界面中可视化编辑键位、通道、力度、八度、曲调和特殊功能。
 - **歌曲播放与录音**：支持播放 FreePiano `.fpm` 和标准 MIDI `.mid` / `.midi` 文件；支持录音并保存为 `.fpm`；带进度条、暂停/继续、跳转、循环播放、最近文件与关闭文件。
 - **界面友好**：暗色/亮色主题、中文/English 切换、可调画质、活动音符淡出时间、延音按钮闪烁提示、窗口状态记忆、最小化到托盘。
 - **低延迟音频**：支持 WASAPI 系统共享、WASAPI 独占和 ASIO 输出。
@@ -24,7 +24,7 @@ kwpiano 是一个面向 Windows 的钢琴演奏与练习工具：打开即弹，
 
 ## 快速上手
 
-1. 运行 `dist\kwpiano-latest.exe`（或 `dist\kwpiano-v0.1.0.exe`）。
+1. 运行 `dist\kwpiano-latest.exe`。
 2. 直接用电脑键盘、MIDI 键盘或鼠标演奏；屏幕上的钢琴键盘和键帽会实时高亮。
 3. 右键主界面，或按 `Ctrl+,` 打开「功能设置」，切换音频输出、MIDI 输入、音源、键盘布局、语言和界面选项。
 4. 顶栏走带按钮可打开文件、录音、播放/暂停、停止和循环播放；支持 `.fpm`、`.mid`、`.midi`。
@@ -52,6 +52,7 @@ kwpiano 是一个面向 Windows 的钢琴演奏与练习工具：打开即弹，
 
 ## 音色与引擎
 
+- **Nocturne** 基于开源项目 [Unsampled](https://github.com/mgth/unsampled-piano) 的物理建模钢琴实现，上游项目许可证请查看其仓库。
 - 顶部「音色 / Sound」菜单可切换内置音源、系统音源和 VST 插件。
 - 右键「音色 / Sound」或设置中可分别打开：
   - **Prelude 引擎设置**
@@ -70,8 +71,13 @@ kwpiano 是一个面向 Windows 的钢琴演奏与练习工具：打开即弹，
 
 - Windows 10 / 11（64 位）
 - 支持 WASAPI 的声卡；使用 ASIO 时需要相应 ASIO 驱动
-- 使用 VST2 32 位插件时需要 `kwpiano-vst2-host32.exe` 与主程序放在同一目录；没有该辅助程序也不影响其他音源和功能
+- 使用 VST2 32 位插件时需要 `kwpiano-vst2-host32-v*.exe` 与主程序放在同一目录；没有该辅助程序也不影响其他音源和功能
 - VST 插件为第三方软件，其使用与授权以其各自许可证为准
+
+## 致谢
+
+- 感谢 [FreePiano](https://freepiano.tiwb.com/en/) 提供的电脑键盘演奏方式以及 `.fpm` / `.map` 文件格式。
+- **Nocturne** 基于 [Unsampled](https://github.com/mgth/unsampled-piano) 实现，感谢 Unsampled 作者开源其物理建模钢琴工作。
 
 ## 许可证
 

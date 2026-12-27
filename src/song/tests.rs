@@ -28,14 +28,18 @@ fn recording_hook_captures_and_roundtrips() {
     let _ = std::fs::remove_file(&path);
     assert!(compiled.events.iter().any(|e| matches!(
         &e.action,
-        PlayAction::Midi(SynthMsg::NoteOn { note: 60, vel: 90 })
+        PlayAction::Midi {
+            msg: SynthMsg::NoteOn { note: 60, vel: 90 },
+            ..
+        }
     )));
-    assert!(
-        compiled
-            .events
-            .iter()
-            .any(|e| matches!(&e.action, PlayAction::Midi(SynthMsg::NoteOff { note: 60 })))
-    );
+    assert!(compiled.events.iter().any(|e| matches!(
+        &e.action,
+        PlayAction::Midi {
+            msg: SynthMsg::NoteOff { note: 60 },
+            ..
+        }
+    )));
     while shared.queue.pop().is_some() {}
 }
 

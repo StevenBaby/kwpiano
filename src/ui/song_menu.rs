@@ -79,6 +79,33 @@ impl kwp {
         }
     }
 
+    pub(super) fn song_save_meta_as(&mut self) {
+        let Some((old_path, _meta)) = crate::song::fpm_meta_state() else {
+            crate::log::log("song: save as failed: no .fpm loaded");
+            return;
+        };
+        let mut dlg = rfd::FileDialog::new()
+            .add_filter("FreePiano Song", &["fpm"])
+            .set_file_name(
+                old_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("song.fpm"),
+            );
+        if let Some(parent) = old_path.parent() {
+            dlg = dlg.set_directory(parent);
+        }
+        let Some(mut path) = dlg.save_file() else {
+            return;
+        };
+        if path.extension().is_none() {
+            path.set_extension("fpm");
+        }
+        if let Err(e) = crate::song::save_song_meta_as(&path) {
+            crate::log::log(format!("song: save fpm as failed: {e}"));
+        }
+    }
+
     /// Right-click "File" submenu: recording, playback, add/play `.fpm` files.
     pub(super) fn song_file_menu(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
@@ -121,6 +148,40 @@ impl kwp {
                 .clicked()
             {
                 self.song_pick_and_play();
+                egui::Popup::close_all(ui.ctx());
+                return;
+            }
+
+            let has_fpm = crate::song::fpm_meta_state().is_some();
+            if ui
+                .add_enabled(
+                    !recording && has_fpm,
+                    egui::Button::new(lang.pick("保存", "Save")),
+                )
+                .on_hover_text(lang.pick(
+                    "将 FPM 文件信息保存到当前 .fpm 文件",
+                    "Save the FPM metadata back to the current .fpm file",
+                ))
+                .clicked()
+            {
+                if let Err(e) = crate::song::save_song_meta() {
+                    crate::log::log(format!("song: save fpm metadata failed: {e}"));
+                }
+                egui::Popup::close_all(ui.ctx());
+                return;
+            }
+            if ui
+                .add_enabled(
+                    !recording && has_fpm,
+                    egui::Button::new(lang.pick("另存为…", "Save As…")),
+                )
+                .on_hover_text(lang.pick(
+                    "将当前 .fpm 另存为新文件",
+                    "Save the current .fpm as a new file",
+                ))
+                .clicked()
+            {
+                self.song_save_meta_as();
                 egui::Popup::close_all(ui.ctx());
                 return;
             }
@@ -175,5 +236,88 @@ impl kwp {
                 );
             }
         });
+    }
+}
+
+impl kwp {
+    pub(super) fn song_meta_window(&mut self, ctx: &egui::Context) {
+        if self.song_meta_editor.is_none() {
+            return;
+        }
+        const META_W: f32 = 420.0;
+        const META_H: f32 = 288.0;
+        let lang = self.lang;
+        let mut ed = self.song_meta_editor.clone().unwrap();
+        let viewport_id = egui::ViewportId::from_hash_of("kwpiano-song-meta");
+        let mut builder = egui::ViewportBuilder::default()
+            .with_title(lang.pick("FPM 文件信息", "FPM file info"))
+            .with_icon(app_icon())
+            .with_transparent(false)
+            .with_inner_size([META_W, META_H])
+            .with_min_inner_size([360.0, 280.0]);
+        if self.center_song_meta {
+            self.center_song_meta = false;
+            if let Some(pos) = centered_viewport_pos(ctx, META_W, META_H) {
+                builder = builder.with_position(pos);
+            }
+        }
+        let mut close_requested = false;
+        let mut accept = false;
+        let mut cancel = false;
+        ctx.show_viewport_immediate(viewport_id, builder, |ui, _class| {
+            if ui.ctx().input(|i| i.viewport().close_requested()) {
+                close_requested = true;
+            }
+            if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
+                close_requested = true;
+            }
+            let bg = self.pal.bg;
+            let screen = ui.max_rect();
+            ui.painter()
+                .rect_filled(screen, egui::CornerRadius::ZERO, bg);
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::NONE
+                        .fill(bg)
+                        .inner_margin(egui::Margin::same(16)),
+                )
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    let row = |ui: &mut egui::Ui, label: &str, value: &mut String| {
+                        ui.label(egui::RichText::new(label).strong());
+                        ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY));
+                    };
+                    row(ui, lang.pick("标题", "Title"), &mut ed.title);
+                    row(ui, lang.pick("作者", "Author"), &mut ed.author);
+                    row(ui, lang.pick("乐器", "Instrument"), &mut ed.instrument);
+                    row(ui, lang.pick("备注", "Comment"), &mut ed.comment);
+                    ui.add_space(6.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(lang.pick("确定", "OK")).clicked() {
+                            accept = true;
+                        }
+                        if ui.button(lang.pick("取消", "Cancel")).clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+        });
+        if accept {
+            let meta = crate::song::SongMeta {
+                title: ed.title.trim().to_string(),
+                author: ed.author.trim().to_string(),
+                comment: ed.comment.trim().to_string(),
+                instrument: ed.instrument.trim().to_string(),
+            };
+            match crate::song::update_song_meta(meta) {
+                Ok(()) => crate::log::log("song: fpm metadata updated in memory"),
+                Err(e) => crate::log::log(format!("song: fpm metadata edit failed: {e}")),
+            }
+            self.song_meta_editor = None;
+        } else if cancel || close_requested {
+            self.song_meta_editor = None;
+        } else {
+            self.song_meta_editor = Some(ed);
+        }
     }
 }

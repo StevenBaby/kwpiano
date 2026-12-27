@@ -6,6 +6,7 @@ use super::keycodes::key_code_to_vk;
 use crate::keymap::{FuncKind, KeyFunc, KeyMap};
 use crate::song::{PlayAction, PlayEvent, SongDisplayConfig};
 use crate::synth::SynthMsg;
+use crate::synth::channel_notes::{LEFT_HAND_CHANNEL, MIDI_INPUT_CHANNEL, RIGHT_HAND_CHANNEL};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -86,10 +87,18 @@ impl Group {
     }
 }
 
+fn display_channel(input_ch: u8) -> i8 {
+    match input_ch {
+        0 => LEFT_HAND_CHANNEL,
+        1 => RIGHT_HAND_CHANNEL,
+        _ => MIDI_INPUT_CHANNEL,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum MidiOut {
-    NoteOn { note: u8, vel: u8 },
-    NoteOff { note: u8 },
+    NoteOn { note: u8, vel: u8, channel: i8 },
+    NoteOff { note: u8, channel: i8 },
     Cc { ch: u8, cc: u8, val: u8 },
     PitchBend(f32),
     Program { ch: u8, program: u8 },
@@ -100,8 +109,8 @@ enum MidiOut {
 impl MidiOut {
     fn to_synth(self) -> SynthMsg {
         match self {
-            MidiOut::NoteOn { note, vel } => SynthMsg::NoteOn { note, vel },
-            MidiOut::NoteOff { note } => SynthMsg::NoteOff { note },
+            MidiOut::NoteOn { note, vel, .. } => SynthMsg::NoteOn { note, vel },
+            MidiOut::NoteOff { note, .. } => SynthMsg::NoteOff { note },
             MidiOut::Cc { cc, val, .. } => match cc {
                 64 => SynthMsg::SustainLevel(val as f32 / 127.0),
                 120 => SynthMsg::AllSoundOff,
@@ -112,6 +121,13 @@ impl MidiOut {
             MidiOut::Program { program, .. } => SynthMsg::ProgramChange(program),
             MidiOut::ChannelPressure(p) => SynthMsg::ChannelAftertouch(p),
             MidiOut::PolyPressure { note, pressure } => SynthMsg::PolyAftertouch { note, pressure },
+        }
+    }
+
+    fn channel(self) -> i8 {
+        match self {
+            MidiOut::NoteOn { channel, .. } | MidiOut::NoteOff { channel, .. } => channel,
+            _ => MIDI_INPUT_CHANNEL,
         }
     }
 }
@@ -198,11 +214,12 @@ fn translate_bind(g: &mut Group, out: &mut Vec<OutEvent>, time_ms: f64, bind: Bi
         // Raw MIDI status bytes (a, b, c, d) as stored in .fpm.
         let status = a & 0xf0;
         let ch = a & 0x0f;
+        let dch = display_channel(ch);
         match status {
             0x90 => {
                 let note = b & 0x7f;
                 if is_up || c < 5 {
-                    emit_out(g, out, time_ms, MidiOut::NoteOff { note });
+                    emit_out(g, out, time_ms, MidiOut::NoteOff { note, channel: dch });
                 } else {
                     emit_out(
                         g,
@@ -211,11 +228,20 @@ fn translate_bind(g: &mut Group, out: &mut Vec<OutEvent>, time_ms: f64, bind: Bi
                         MidiOut::NoteOn {
                             note,
                             vel: c.max(1) & 0x7f,
+                            channel: dch,
                         },
                     );
                 }
             }
-            0x80 => emit_out(g, out, time_ms, MidiOut::NoteOff { note: b & 0x7f }),
+            0x80 => emit_out(
+                g,
+                out,
+                time_ms,
+                MidiOut::NoteOff {
+                    note: b & 0x7f,
+                    channel: dch,
+                },
+            ),
             0xb0 => {
                 let cc = b & 0x7f;
                 let val = c & 0x7f;
@@ -248,16 +274,25 @@ fn translate_bind(g: &mut Group, out: &mut Vec<OutEvent>, time_ms: f64, bind: Bi
     match a {
         SM_NOTE_ON => {
             let note = g.translate_note(b, c);
+            let channel = display_channel(b);
             if is_up {
-                emit_out(g, out, time_ms, MidiOut::NoteOff { note });
+                emit_out(g, out, time_ms, MidiOut::NoteOff { note, channel });
             } else {
                 let vel = g.translate_pressure(b, d).max(1);
-                emit_out(g, out, time_ms, MidiOut::NoteOn { note, vel });
+                emit_out(g, out, time_ms, MidiOut::NoteOn { note, vel, channel });
             }
         }
         SM_NOTE_OFF => {
             let note = g.translate_note(b, c);
-            emit_out(g, out, time_ms, MidiOut::NoteOff { note });
+            emit_out(
+                g,
+                out,
+                time_ms,
+                MidiOut::NoteOff {
+                    note,
+                    channel: display_channel(b),
+                },
+            );
         }
         SM_NOTE_PRESSURE => {
             let note = g.translate_note(b, c);
@@ -677,9 +712,12 @@ pub fn compile_playback(file: &FpmFile) -> Vec<PlayEvent> {
                             translate_bind(g, &mut out, t, bind, false);
                             if note_on
                                 && let Some(last) = out.last()
-                                && let MidiOut::NoteOn { note, .. } = last.ev
+                                && let MidiOut::NoteOn { note, channel, .. } = last.ev
                             {
-                                active.entry(c).or_default().push(MidiOut::NoteOff { note });
+                                active
+                                    .entry(c)
+                                    .or_default()
+                                    .push(MidiOut::NoteOff { note, channel });
                             }
                         }
                     } else if let Some(offs) = active.remove(&c) {
@@ -734,7 +772,10 @@ pub fn compile_playback(file: &FpmFile) -> Vec<PlayEvent> {
         .into_iter()
         .map(|e| PlayEvent {
             time_ms: e.time_ms,
-            action: PlayAction::Midi(e.ev.to_synth()),
+            action: PlayAction::Midi {
+                msg: e.ev.to_synth(),
+                channel: e.ev.channel(),
+            },
         })
         .collect();
     result.extend(key_events);
@@ -750,7 +791,7 @@ pub fn compile_playback(file: &FpmFile) -> Vec<PlayEvent> {
         PlayAction::Config(_) => 0,
         PlayAction::KeyMap(_) => 1,
         PlayAction::Key { .. } => 2,
-        PlayAction::Midi(_) => 3,
+        PlayAction::Midi { .. } => 3,
     };
     result.sort_by(|a, b| {
         a.time_ms

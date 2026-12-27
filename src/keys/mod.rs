@@ -532,19 +532,19 @@ impl PressedKeys {
         }
     }
 
-    fn set(&self, vk: u16, on: bool) {
-        let i = (vk >> 6) as usize & 3;
-        let b = 1u64 << (vk & 63);
-        if on {
-            self.bits[i].fetch_or(b, Ordering::Relaxed);
-        } else {
-            self.bits[i].fetch_and(!b, Ordering::Relaxed);
-        }
-    }
-
     fn clear(&self) {
         for x in &self.bits {
             x.store(0, Ordering::Relaxed);
+        }
+    }
+
+    fn mask(&self) -> [u64; 4] {
+        std::array::from_fn(|i| self.bits[i].load(Ordering::Relaxed))
+    }
+
+    fn replace(&self, mask: [u64; 4]) {
+        for (x, v) in self.bits.iter().zip(mask) {
+            x.store(v, Ordering::Relaxed);
         }
     }
 
@@ -559,6 +559,8 @@ impl PressedKeys {
 pub struct KeyboardEngine {
     state: Arc<PlayState>,
     enabled: Arc<AtomicBool>,
+    background_play: Arc<AtomicBool>,
+    block_system_hotkeys: Arc<AtomicBool>,
     actions: Receiver<KeyAction>,
     maps: Sender<KeyMap>,
     stop: Arc<AtomicBool>,
@@ -585,19 +587,26 @@ impl KeyboardEngine {
             None => PlayState::new(octaves, [vels[0] as i32, vels[1] as i32], key_sig),
         });
         let enabled = Arc::new(AtomicBool::new(enabled));
+        let background_play = Arc::new(AtomicBool::new(false));
+        let block_system_hotkeys = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let pressed = Arc::new(PressedKeys::new());
         let (tx, rx) = channel();
         let (map_tx, map_rx) = channel();
         let en = enabled.clone();
+        let bg = background_play.clone();
+        let block = block_system_hotkeys.clone();
         let st = stop.clone();
         let pr = pressed.clone();
         let ps = state.clone();
-        let join =
-            thread::spawn(move || runtime::run(shared, ctx, ps, en, st, pr, tx, keymap, map_rx));
+        let join = thread::spawn(move || {
+            runtime::run(shared, ctx, ps, en, bg, block, st, pr, tx, keymap, map_rx)
+        });
         Self {
             state,
             enabled,
+            background_play,
+            block_system_hotkeys,
             actions: rx,
             maps: map_tx,
             stop,
@@ -732,6 +741,16 @@ impl KeyboardEngine {
         self.enabled.store(on, Ordering::Relaxed);
     }
 
+    /// Keep computer-keyboard playing while kwpiano is not foreground.
+    pub fn set_background_play(&self, on: bool) {
+        self.background_play.store(on, Ordering::Relaxed);
+    }
+
+    /// Block Windows/system hotkeys while kwpiano is foreground.
+    pub fn set_block_system_hotkeys(&self, on: bool) {
+        self.block_system_hotkeys.store(on, Ordering::Relaxed);
+    }
+
     /// Swap in a new keymap at runtime (held notes are released first; the
     /// hands' velocities reset to the new map's base velocities).
     pub fn set_keymap(&self, map: KeyMap) {
@@ -793,3 +812,15 @@ mod runtime;
 #[cfg(test)]
 mod tests;
 mod win;
+
+/// Install the global low-level keyboard hook on the UI thread (winit pumps
+/// its messages, so callbacks fire reliably and can block system hotkeys).
+pub fn install_keyboard_hook() -> bool {
+    hook::install()
+}
+
+/// Unregister process-wide keyboard raw input so the low-level hook works
+/// while kwpiano is the foreground window.
+pub fn unregister_raw_keyboard_input() {
+    raw_input::unregister_raw_keyboard();
+}

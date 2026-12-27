@@ -18,12 +18,13 @@ mod tests;
 #[cfg(test)]
 pub use format::compile_song;
 pub use format::{
-    CompiledSong, PlayAction, PlayEvent, RecordedMidi, SongDisplayConfig, SongFormat,
-    save_recording,
+    CompiledSong, MidiInfo, PlayAction, PlayEvent, RecordedMidi, SongDisplayConfig, SongFormat,
+    SongMeta, save_recording,
 };
 pub use playback::{
-    close_song, is_paused, last_song, loop_enabled, seek_playback, set_loop_enabled, song_progress,
-    start_playback, stop_playback, toggle_pause,
+    close_song, fpm_meta_state, is_paused, last_song, loop_enabled, playback_speed, save_song_meta,
+    save_song_meta_as, seek_playback, set_loop_enabled, set_playback_speed, song_progress,
+    start_playback, stop_playback, toggle_pause, update_song_meta,
 };
 pub(crate) use recording::record_message;
 pub use recording::{is_playing, is_recording, recording_stats, start_recording, stop_recording};

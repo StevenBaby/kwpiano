@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn tables_follow_keymap() {
-    let m = crate::keymap::freepiano_map();
+    let m = crate::keymap::kwpiano_map();
     let t = Tables::build(&m);
     assert_eq!(t.note[VK_Z as usize], Some((-24, 0)));
     assert_eq!(t.note[VK_NUMPAD1 as usize], Some((0, 1)));
@@ -182,7 +182,7 @@ fn hand_channels_map_to_input_channels() {
 
 #[test]
 fn octave_bounds_fit_88_keys() {
-    let m = crate::keymap::freepiano_map();
+    let m = crate::keymap::kwpiano_map();
     // At the default octave 0 every mapped note is inside the 88 keys.
     for &(off, _) in m.notes.values() {
         let n = 60 + off;

@@ -112,6 +112,21 @@ impl kwp {
             keymap,
             &mut self.keys,
         );
+        let hand_map = self.kbd.hand_channels();
+        for k in &mut self.keys {
+            k.channel = keymap.note_info(k.vk).map(|(_, hand)| {
+                let internal = if (hand as usize) < hand_map.len() {
+                    hand_map[hand as usize]
+                } else {
+                    hand
+                };
+                if internal == 0 {
+                    crate::synth::channel_notes::LEFT_HAND_CHANNEL
+                } else {
+                    crate::synth::channel_notes::RIGHT_HAND_CHANNEL
+                }
+            });
+        }
 
         // Pointer: click / drag across keycaps plays them; the − / = keycaps shift octave.
         let resp = ui.interact(
@@ -144,7 +159,11 @@ impl kwp {
                         }
                     }
                     if let Some(old) = self.mouse_note.take() {
-                        self.ui_note_off_src(old, "PC mouse");
+                        let ch = self
+                            .mouse_note_channel
+                            .take()
+                            .unwrap_or(crate::synth::channel_notes::MIDI_INPUT_CHANNEL);
+                        self.ui_note_off_src_ch(old, "PC mouse", ch);
                     }
                 } else {
                     self.mouse_func = false;
@@ -154,7 +173,11 @@ impl kwp {
                     }
                     if h.note != self.mouse_note {
                         if let Some(old) = self.mouse_note.take() {
-                            self.ui_note_off_src(old, "PC mouse");
+                            let ch = self
+                                .mouse_note_channel
+                                .take()
+                                .unwrap_or(crate::synth::channel_notes::MIDI_INPUT_CHANNEL);
+                            self.ui_note_off_src_ch(old, "PC mouse", ch);
                         }
                         if let Some(note) = h.note {
                             let y = pos.map(|q| q.y).unwrap_or(h.rect.top());
@@ -162,15 +185,23 @@ impl kwp {
                                 ((y - h.rect.top()) / h.rect.height().max(1.0)).clamp(0.0, 1.0);
                             let vel = (0.35 + 0.65 * frac).clamp(0.05, 1.0);
                             let vel = (vel * 127.0).round().clamp(1.0, 127.0) as u8;
+                            let ch = h
+                                .channel
+                                .unwrap_or(crate::synth::channel_notes::MIDI_INPUT_CHANNEL);
                             self.mouse_note = Some(note);
-                            self.ui_note_on_src(note, vel, "PC mouse");
+                            self.mouse_note_channel = Some(ch);
+                            self.ui_note_on_src_ch(note, vel, "PC mouse", ch);
                         }
                     }
                 }
             } else {
                 self.mouse_layout_vk = None;
                 if let Some(old) = self.mouse_note.take() {
-                    self.ui_note_off_src(old, "PC mouse");
+                    let ch = self
+                        .mouse_note_channel
+                        .take()
+                        .unwrap_or(crate::synth::channel_notes::MIDI_INPUT_CHANNEL);
+                    self.ui_note_off_src_ch(old, "PC mouse", ch);
                 }
             }
         } else {
@@ -181,7 +212,11 @@ impl kwp {
                 self.kbd.set_mouse_sustain(false);
             }
             if let Some(old) = self.mouse_note.take() {
-                self.ui_note_off_src(old, "PC mouse");
+                let ch = self
+                    .mouse_note_channel
+                    .take()
+                    .unwrap_or(crate::synth::channel_notes::MIDI_INPUT_CHANNEL);
+                self.ui_note_off_src_ch(old, "PC mouse", ch);
             }
         }
         if self.keymap_edit {
@@ -232,15 +267,17 @@ impl kwp {
         let fn_font = FontId::proportional((u * 0.20).max(8.0));
         let wide_font = FontId::monospace((u * 0.15).max(7.0));
 
-        // Soft glow behind lit keycaps (only physically pressed keys).
+        // Soft glow behind lit keycaps (only physically pressed keys, tinted
+        // by the channel colour of the note they trigger).
         for k in &self.keys {
             let h = self.key_heat[k.vk as usize];
             if h > 0.02 {
+                let ka = k.channel.map(|ch| self.channel_color(ch)).unwrap_or(accent);
                 soft_glow(
                     &p,
                     k.rect.expand(u * 0.03),
                     u * 0.13,
-                    rgba(accent, (95.0 * h) as u8),
+                    rgba(ka, (95.0 * h) as u8),
                     u * 0.12,
                     self.graphics_quality,
                 );
@@ -249,6 +286,7 @@ impl kwp {
 
         for k in &self.keys {
             let r = k.rect;
+            let ka = k.channel.map(|ch| self.channel_color(ch)).unwrap_or(accent);
             let mapped = k.note.is_some();
             let is_fn = k.func.is_some();
             let is_black = k.note.map(|n| !is_white(n)).unwrap_or(false);
@@ -291,15 +329,15 @@ impl kwp {
 
             let mut face_fill = face;
             if hov && h < 0.05 {
-                face_fill = mix_color(face_fill, accent, 0.10);
+                face_fill = mix_color(face_fill, ka, 0.10);
             }
             if h > 0.0 {
-                face_fill = mix_color(face_fill, accent, h * 0.92);
+                face_fill = mix_color(face_fill, ka, h * 0.92);
             }
             let mut text_col = mix_color(text, Color32::from_rgb(0xff, 0xf4, 0xfa), h);
             let mut corner_col = mix_color(corner, Color32::from_rgb(0xff, 0xf4, 0xfa), h);
-            let side_col = mix_color(side, accent, h * 0.55);
-            let mut border_col = mix_color(border, accent, h * 0.7);
+            let side_col = mix_color(side, ka, h * 0.55);
+            let mut border_col = mix_color(border, ka, h * 0.7);
             if self.keymap_edit {
                 if self.keymap_edit_vk == Some(k.vk) {
                     face_fill = mix_color(face_fill, accent, 0.50);

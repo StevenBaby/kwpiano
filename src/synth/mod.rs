@@ -6,6 +6,7 @@
 //! sine partials (plus a slightly detuned second "string" for beating), which
 //! makes a surprisingly piano-like tone without any samples to load.
 
+use crate::engine::nocturne::params::TemperamentLaw;
 use crate::vst::{VstRenderScratch, VstShared};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
@@ -51,6 +52,112 @@ impl BuiltinEngine {
             "prelude" => Some(Self::Prelude),
             "nocturne" => Some(Self::Nocturne),
             _ => None,
+        }
+    }
+}
+
+/// Musical temperaments available to the built-in engines (A4 anchored).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(u32)]
+pub enum Temperament {
+    #[default]
+    Equal = 0,
+    Pythagorean = 1,
+    Just = 2,
+    QuarterMeantone = 3,
+    SixthMeantone = 4,
+    Werckmeister3 = 5,
+    Kirnberger3 = 6,
+    Vallotti = 7,
+    Young2 = 8,
+}
+
+impl Temperament {
+    pub const ALL: [Self; 9] = [
+        Self::Equal,
+        Self::Pythagorean,
+        Self::Just,
+        Self::QuarterMeantone,
+        Self::SixthMeantone,
+        Self::Werckmeister3,
+        Self::Kirnberger3,
+        Self::Vallotti,
+        Self::Young2,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Equal => "equal",
+            Self::Pythagorean => "pythagorean",
+            Self::Just => "just",
+            Self::QuarterMeantone => "quarter_meantone",
+            Self::SixthMeantone => "sixth_meantone",
+            Self::Werckmeister3 => "werckmeister3",
+            Self::Kirnberger3 => "kirnberger3",
+            Self::Vallotti => "vallotti",
+            Self::Young2 => "young2",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|t| t.key().eq_ignore_ascii_case(key))
+    }
+
+    pub fn from_index(i: u32) -> Self {
+        Self::ALL.get(i as usize).copied().unwrap_or_default()
+    }
+
+    /// Cents offset from equal temperament for each pitch class (C..B),
+    /// anchored so A (class 9) stays at 0 cents (A4 = the chosen A4 Hz).
+    pub fn class_cents(self) -> [f64; 12] {
+        self.nocturne_law().class_cents()
+    }
+
+    /// Cents offset for a MIDI note (pitch-class based, A = 0).
+    pub fn cents(self, note: u8) -> f64 {
+        self.class_cents()[(note % 12) as usize]
+    }
+
+    /// Frequency (Hz) of a MIDI note with the chosen A4 reference and temperament.
+    pub fn freq_hz(self, a4: f32, note: u8) -> f32 {
+        let cents = self.cents(note) as f32;
+        a4 * 2f32.powf((note as f32 - 69.0 + cents / 100.0) / 12.0)
+    }
+
+    /// Nocturne's model-level temperament law (same tables, A anchored).
+    pub fn nocturne_law(self) -> TemperamentLaw {
+        // 5-limit just intonation on C, as cents from equal temperament.
+        const JI_CENTS: [f64; 12] = [
+            0.0,
+            11.731_285,
+            3.910_002,
+            15.641_287,
+            -13.686_286,
+            -1.955_001,
+            -9.776_284,
+            1.955_001,
+            13.686_286,
+            -15.641_287,
+            17.596_288,
+            -11.731_285,
+        ];
+        let (kind, cents) = match self {
+            Self::Equal => (0, [0.0; 12]),
+            Self::Werckmeister3 => (1, [0.0; 12]),
+            Self::Kirnberger3 => (2, [0.0; 12]),
+            Self::Vallotti => (3, [0.0; 12]),
+            Self::Young2 => (4, [0.0; 12]),
+            Self::QuarterMeantone => (5, [0.0; 12]),
+            Self::SixthMeantone => (6, [0.0; 12]),
+            Self::Pythagorean => (7, [0.0; 12]),
+            Self::Just => (8, JI_CENTS),
+        };
+        TemperamentLaw {
+            kind,
+            key: 0,
+            cents,
         }
     }
 }
@@ -655,6 +762,7 @@ pub(crate) fn preset_reverb(p: Preset) -> f32 {
     }
 }
 
+pub mod channel_notes;
 pub mod gs;
 pub(crate) mod reverb;
 #[cfg(test)]
@@ -845,6 +953,9 @@ pub struct SynthShared {
     nocturne_model: std::sync::Mutex<Option<crate::engine::nocturne::params::PianoModel>>,
     /// Global Prelude live control values (tune cents, stereo width percent).
     prelude: [AtomicU32; 3],
+    /// Global built-in-engine tuning: A4 reference (Hz bits) + Temperament index.
+    tuning_a4: AtomicU32,
+    tuning_temperament: AtomicU32,
     /// Per-preset Prelude patches, flattened: preset index * PATCH_FIELDS + field.
     prelude_patches: [AtomicU32; PRESET_COUNT * PATCH_FIELDS],
 }
@@ -873,6 +984,8 @@ impl SynthShared {
                 AtomicU32::new(PreludeParams::default().width.to_bits()),
                 AtomicU32::new(PreludeParams::default().sustain_voices.to_bits()),
             ],
+            tuning_a4: AtomicU32::new(440.0f32.to_bits()),
+            tuning_temperament: AtomicU32::new(Temperament::Equal as u32),
             prelude_patches: std::array::from_fn(|i| {
                 let preset = Preset::ALL[i / PATCH_FIELDS];
                 let vals = PreludePatch::factory(preset).values();
@@ -918,6 +1031,27 @@ impl SynthShared {
         store_f32(&self.prelude[0], p.tune_cents);
         store_f32(&self.prelude[1], p.width);
         store_f32(&self.prelude[2], p.sustain_voices);
+    }
+
+    /// Store the global engine A4 reference (Hz) and temperament.
+    pub fn set_tuning(&self, a4_hz: f32, temperament: Temperament) {
+        store_f32(&self.tuning_a4, a4_hz.clamp(415.0, 466.0));
+        self.tuning_temperament
+            .store(temperament as u32, Ordering::Relaxed);
+    }
+
+    /// Snapshot of the global engine tuning.
+    pub fn tuning(&self) -> (f32, Temperament) {
+        (
+            load_f32(&self.tuning_a4),
+            Temperament::from_index(self.tuning_temperament.load(Ordering::Relaxed)),
+        )
+    }
+
+    /// Frequency of a MIDI note under the current global A4 + temperament.
+    pub fn note_freq(&self, note: u8) -> f32 {
+        let (a4, temperament) = self.tuning();
+        temperament.freq_hz(a4, note)
     }
 
     /// Snapshot of the global Prelude controls (audio thread reads per block).
@@ -1030,6 +1164,16 @@ impl SynthShared {
     }
 
     fn send_raw(&self, msg: SynthMsg) -> bool {
+        match msg {
+            SynthMsg::Sustain(on) => channel_notes::set_sustain(on),
+            SynthMsg::SustainLevel(level) => channel_notes::set_sustain(level >= 0.5),
+            SynthMsg::ControlChange { cc: 64, val } => {
+                channel_notes::set_sustain(val >= 64);
+            }
+            SynthMsg::AllNotesOff => channel_notes::all_notes_off(),
+            SynthMsg::AllSoundOff => channel_notes::all_sound_off(),
+            _ => {}
+        }
         crate::song::record_message(&msg);
         if self.gs_on.load(Ordering::Relaxed) {
             let _ = self.gs_queue.push(msg);

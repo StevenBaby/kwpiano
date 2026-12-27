@@ -54,7 +54,10 @@ fn midi_tempo_and_running_status_parse() {
     assert_eq!(song.events[1].time_ms, 500.0);
     assert!(matches!(
         song.events[1].action,
-        PlayAction::Midi(SynthMsg::NoteOn { note: 64, vel: 90 })
+        PlayAction::Midi {
+            msg: SynthMsg::NoteOn { note: 64, vel: 90 },
+            ..
+        }
     ));
     assert_eq!(song.events[2].time_ms, 1000.0);
     assert_eq!(song.events[3].time_ms, 1000.0);
