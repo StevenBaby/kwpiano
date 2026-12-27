@@ -485,7 +485,9 @@ impl kwp {
                 win.set_outer_position(winit::dpi::PhysicalPosition::new(saved.x, saved.y));
                 let _ = win.request_inner_size(winit::dpi::PhysicalSize::new(saved.w, saved.h));
                 if saved.maximized {
-                    win.set_maximized(true);
+                    // egui-winit's helper cloaks the hidden window while
+                    // maximizing, so SW_MAXIMIZE never flashes an unpainted window.
+                    egui_winit::set_maximized(win, true);
                 }
                 self.window_last_normal = Some((saved.x, saved.y, saved.w, saved.h));
                 self.window_maximized = saved.maximized;

@@ -339,6 +339,9 @@ fn connect_outcome(
         &port_list[idx],
         "kwpiano-input",
         move |_timestamp, bytes, _| {
+            if crate::song::input_locked() {
+                return;
+            }
             crate::audio::ensure_pro_audio_thread();
             if let Some(status) = bytes.first().copied()
                 && status >= 0x80

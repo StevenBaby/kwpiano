@@ -1,6 +1,38 @@
 use super::super::*;
 
 impl kwp {
+    /// Poll/trigger the background DX12 adapter enumeration. Returns true while
+    /// a probe is still in flight.
+    pub(crate) fn poll_gpu_cache(&mut self, ctx: &egui::Context) -> bool {
+        if self.gpu_cache.is_some() {
+            return false;
+        }
+        if let Some(rx) = &self.gpu_probe_rx {
+            match rx.try_recv() {
+                Ok(list) => {
+                    self.gpu_cache = Some(list);
+                    self.gpu_probe_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.gpu_cache = Some(Vec::new());
+                    self.gpu_probe_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if self.gpu_cache.is_none() && self.gpu_probe_rx.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let list = super::super::enumerate_gpu_adapters();
+                let _ = tx.send(list);
+                ctx.request_repaint();
+            });
+            self.gpu_probe_rx = Some(rx);
+        }
+        self.gpu_probe_rx.is_some()
+    }
+
     pub(super) fn settings_tab_interface(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-interface")
@@ -8,6 +40,10 @@ impl kwp {
             .max_height(scroll_h)
             .show(ui, |ui| {
                         // ---- interface
+                        if self.poll_gpu_cache(ui.ctx()) {
+                            ui.ctx()
+                                .request_repaint_after(std::time::Duration::from_millis(80));
+                        }
                         ui.label(egui::RichText::new(self.lang.pick("界面", "Interface")).strong());
                         let mut pick_lang: Option<LangPref> = None;
                         ui.horizontal(|ui| {
@@ -29,52 +65,102 @@ impl kwp {
                         if let Some(lp) = pick_lang {
                             self.set_lang_pref(lp, ui.ctx());
                         }
+                        let gpu_list = self.gpu_cache.clone().unwrap_or_default();
                         let mut pick_gpu: Option<RenderGpu> = None;
                         ui.horizontal(|ui| {
                             form_label(ui, self.lang.pick("渲染显卡", "Render GPU"));
-                            let cur_label = match self.render_gpu {
-                                RenderGpu::Auto => self.lang.pick("自动", "Auto"),
-                                RenderGpu::Discrete => {
-                                    self.lang.pick("独立显卡", "Discrete GPU")
-                                }
-                                RenderGpu::Wgpu => {
-                                    self.lang.pick("兼容模式 (DX12)", "Compatible (DX12)")
-                                }
+                            let auto_label = self
+                                .lang
+                                .pick("自动（系统默认 OpenGL）", "Auto (system default OpenGL)")
+                                .to_string();
+                            let discrete_names: Vec<String> = gpu_list
+                                .iter()
+                                .filter(|(_, d)| *d)
+                                .map(|(n, _)| n.clone())
+                                .collect();
+                            let discrete_label = if discrete_names.is_empty() {
+                                self.lang.pick("独立显卡", "Discrete GPU").to_string()
+                            } else {
+                                format!(
+                                    "{} ({})",
+                                    self.lang.pick("独立显卡", "Discrete GPU"),
+                                    discrete_names.join(", ")
+                                )
                             };
+                            let wgpu_label = self.lang.pick("兼容模式 (DX12)", "Compatible (DX12)").to_string();
+                            let cur_label = match &self.render_gpu {
+                                RenderGpu::Auto => auto_label.clone(),
+                                RenderGpu::Adapter(name) => name.clone(),
+                                RenderGpu::Discrete => discrete_label.clone(),
+                                RenderGpu::Wgpu => wgpu_label.clone(),
+                            };
+                            let mut gpu_options: Vec<RenderGpu> = vec![RenderGpu::Auto];
+                            for (name, _) in &gpu_list {
+                                gpu_options.push(RenderGpu::Adapter(name.clone()));
+                            }
+                            // Generic wgpu/DX12 fallback: let wgpu pick a
+                            // high-performance adapter when no exact GPU is chosen.
+                            gpu_options.push(RenderGpu::Wgpu);
+                            if !gpu_options.iter().any(|g| g == &self.render_gpu) {
+                                gpu_options.push(self.render_gpu.clone());
+                            }
                             egui::ComboBox::from_id_salt("settings-render-gpu")
                                 .width(ui.available_width())
                                 .selected_text(cur_label)
                                 .show_ui(ui, |ui| {
-                                    for g in RenderGpu::ALL {
-                                        let label = match g {
-                                            RenderGpu::Auto => self.lang.pick("自动", "Auto"),
-                                            RenderGpu::Discrete => {
-                                                self.lang.pick("独立显卡", "Discrete GPU")
-                                            }
-                                            RenderGpu::Wgpu => self.lang
-                                                .pick("兼容模式 (DX12)", "Compatible (DX12)"),
+                                    for g in &gpu_options {
+                                        let label: &str = match g {
+                                            RenderGpu::Auto => auto_label.as_str(),
+                                            RenderGpu::Adapter(name) => name.as_str(),
+                                            RenderGpu::Discrete => discrete_label.as_str(),
+                                            RenderGpu::Wgpu => wgpu_label.as_str(),
                                         };
+                                        let is_active = g == &self.render_gpu_active;
                                         let tip = match g {
                                             RenderGpu::Auto => self.lang.pick(
-                                                "由系统选择显卡（启动最快）",
-                                                "Let the system pick the GPU (fastest startup)",
-                                            ),
+                                                "由系统选择 OpenGL 显卡（启动最快）",
+                                                "Let the system pick the OpenGL GPU (fastest startup)",
+                                            )
+                                            .to_string(),
+                                            RenderGpu::Adapter(_) => self.lang.pick(
+                                                "使用 DX12/wgpu 在这块显卡上渲染（重启生效）",
+                                                "Render with DX12/wgpu on this specific GPU (restart to apply)",
+                                            )
+                                            .to_string(),
                                             RenderGpu::Discrete => self.lang.pick(
                                                 "强制使用独立显卡，修复 Intel 核显 OpenGL 闪烁（启动较慢）",
                                                 "Force the discrete GPU to fix Intel iGPU OpenGL flicker (slower startup)",
-                                            ),
+                                            )
+                                            .to_string(),
                                             RenderGpu::Wgpu => self.lang.pick(
-                                                "使用 wgpu/DX12 渲染，没有独立显卡时也能避开 Intel OpenGL 闪烁（启动较慢）",
-                                                "Use wgpu/DX12 rendering to avoid Intel OpenGL flicker even without a discrete GPU (slower startup)",
-                                            ),
+                                                "兼容模式：使用 DX12/wgpu，由 wgpu 自动选择高性能显卡（启动较慢）",
+                                                "Compatible mode: DX12/wgpu with automatic high-performance adapter selection (slower startup)",
+                                            )
+                                            .to_string(),
+                                        };
+                                        let text = if is_active {
+                                            egui::RichText::new(label)
+                                                .strong()
+                                                .color(self.pal.accent)
+                                        } else {
+                                            egui::RichText::new(label)
                                         };
                                         if ui
-                                            .selectable_label(self.render_gpu == g, label)
+                                            .selectable_label(is_active, text)
                                             .on_hover_text(tip)
                                             .clicked()
                                         {
-                                            pick_gpu = Some(g);
+                                            pick_gpu = Some(g.clone());
                                         }
+                                    }
+                                    if gpu_list.is_empty() && self.gpu_probe_rx.is_some() {
+                                        ui.add_enabled(
+                                            false,
+                                            egui::Label::new(self.lang.pick(
+                                                "正在检测显卡…",
+                                                "Detecting GPUs…",
+                                            )),
+                                        );
                                     }
                                 })
                                 .response
@@ -85,15 +171,26 @@ impl kwp {
                         });
                         if let Some(g) = pick_gpu {
                             if g != self.render_gpu {
+                                let key = g.key();
                                 self.render_gpu = g;
                                 crate::config::update(|c| {
-                                    c.render_gpu = Some(g.key().to_string())
+                                    c.render_gpu = Some(key.clone())
                                 });
                                 crate::log::log(format!(
                                     "render gpu preference: {} (restart to apply)",
-                                    g.key()
+                                    key
                                 ));
                             }
+                        }
+                        if self.render_gpu != self.render_gpu_active {
+                            ui.label(
+                                egui::RichText::new(self.lang.pick(
+                                    "修改后需要重启 kwpiano 才能生效",
+                                    "Restart kwpiano to apply this change",
+                                ))
+                                .size(9.5)
+                                .color(self.pal.dim),
+                            );
                         }
                         let mut pick_quality: Option<GraphicsQuality> = None;
                         ui.horizontal(|ui| {
@@ -513,74 +610,54 @@ impl kwp {
                             tray::set_visible(on);
                             crate::log::log(format!("tray icon visible: {on}"));
                         }
-                        ui.horizontal(|ui| {
-                            form_label(
+                        {
+                            let (changed, finished) = super::super::prelude::prelude_slider(
                                 ui,
                                 self.lang.pick("活动音符衰减", "Active note decay"),
+                                &mut self.active_note_decay,
+                                0.2..=10.0,
+                                1,
+                                1.0,
+                                self.pal,
                             );
-                            ui.spacing_mut().slider_width =
-                                (ui.available_width() - 46.0).max(120.0);
-                            let resp = ui
-                                .add(
-                                    egui::Slider::new(
-                                        &mut self.active_note_decay,
-                                        0.2..=10.0,
-                                    )
-                                    .suffix(" s")
-                                    .fixed_decimals(1),
-                                )
-                                .on_hover_text(self.lang.pick(
-                                    "延音（Sustain）状态下松开琴键后，活动音符与钢琴键盘高亮消失所需的时间",
-                                    "Time for active-note chips and piano key highlights to disappear after releasing a key held by sustain",
-                                ));
-                            if resp.changed() {
+                            if changed {
                                 let secs = self.active_note_decay.clamp(0.2, 10.0);
                                 self.active_note_decay = secs;
                                 crate::config::update(|c| {
                                     c.active_note_decay = Some(secs);
                                 });
                             }
-                            if resp.drag_stopped() || resp.clicked() {
+                            if finished {
                                 crate::log::log(format!(
                                     "active note decay: {:.1}s",
                                     self.active_note_decay
                                 ));
                             }
-                        });
-                        ui.horizontal(|ui| {
-                            form_label(
+                        }
+                        {
+                            let (changed, finished) = super::super::prelude::prelude_slider(
                                 ui,
                                 self.lang.pick("活动和弦衰减", "Active chord decay"),
+                                &mut self.active_chord_decay,
+                                0.2..=10.0,
+                                1,
+                                1.0,
+                                self.pal,
                             );
-                            ui.spacing_mut().slider_width =
-                                (ui.available_width() - 46.0).max(120.0);
-                            let resp = ui
-                                .add(
-                                    egui::Slider::new(
-                                        &mut self.active_chord_decay,
-                                        0.2..=10.0,
-                                    )
-                                    .suffix(" s")
-                                    .fixed_decimals(1),
-                                )
-                                .on_hover_text(self.lang.pick(
-                                    "和弦不再成立后，和弦胶囊淡出消失所需的时间",
-                                    "Time for chord chips to fade out after the chord is no longer formed",
-                                ));
-                            if resp.changed() {
+                            if changed {
                                 let secs = self.active_chord_decay.clamp(0.2, 10.0);
                                 self.active_chord_decay = secs;
                                 crate::config::update(|c| {
                                     c.active_chord_decay = Some(secs);
                                 });
                             }
-                            if resp.drag_stopped() || resp.clicked() {
+                            if finished {
                                 crate::log::log(format!(
                                     "active chord decay: {:.1}s",
                                     self.active_chord_decay
                                 ));
                             }
-                        });
+                        }
                         if ui
                             .checkbox(
                                 &mut self.sustain_blink,

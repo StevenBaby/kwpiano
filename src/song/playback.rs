@@ -41,7 +41,10 @@ pub fn song_progress() -> Option<SongProgress> {
     };
     let _path = st.path.as_ref()?;
     let duration_ms = st.duration_ms.max(0.0);
-    let position_ms = if st.playing || st.finished {
+    let offline_pos = super::offline::position_ms();
+    let position_ms = if let Some(p) = offline_pos {
+        p.clamp(0.0, duration_ms)
+    } else if st.playing || st.finished {
         load_position().clamp(0.0, duration_ms)
     } else {
         0.0
@@ -55,8 +58,8 @@ pub fn song_progress() -> Option<SongProgress> {
         title: st.title.clone(),
         position_ms,
         duration_ms,
-        playing: st.playing && !st.paused,
-        paused: st.playing && st.paused,
+        playing: offline_pos.is_some() || (st.playing && !st.paused),
+        paused: offline_pos.is_none() && st.playing && st.paused,
         meta: st.meta.clone(),
         midi_info: st.midi_info.clone(),
         is_fpm,
@@ -312,6 +315,62 @@ pub fn stop_playback(shared: &Arc<SynthShared>) {
     }
 }
 
+/// Install the transport metadata for deterministic offline playback.
+pub(super) fn install_offline_session(
+    path: &Path,
+    compiled: &super::format::CompiledSong,
+) -> Result<(), String> {
+    let mut st = playback_lock()
+        .lock()
+        .map_err(|_| "playback lock poisoned".to_string())?;
+    if let Some(flag) = st.stop.take() {
+        flag.store(true, Ordering::SeqCst);
+    }
+    if let Some(p) = st.pause.take() {
+        p.store(false, Ordering::SeqCst);
+    }
+    let handle = st.handle.take();
+    st.playing = true;
+    st.paused = false;
+    st.finished = false;
+    st.stop = None;
+    st.pause = None;
+    st.handle = None;
+    st.title = compiled.title.clone();
+    st.path = Some(path.to_path_buf());
+    st.duration_ms = compiled.duration_ms.max(0.0);
+    st.events = compiled.events.len();
+    st.meta = compiled.meta.clone();
+    st.midi_info = compiled.midi_info.clone();
+    st.meta_dirty = false;
+    drop(st);
+    if let Some(h) = handle {
+        let _ = h.join();
+    }
+    store_position(0.0);
+    super::recording::set_playing(true);
+    Ok(())
+}
+
+/// End the offline transport session, leaving the loaded song in the finished
+/// state like natural real-time playback.
+pub(super) fn finish_offline_session(shared: &Arc<SynthShared>, duration: Option<f64>) {
+    if let Ok(mut st) = playback_lock().lock() {
+        st.playing = false;
+        st.paused = false;
+        st.finished = duration.is_some();
+        st.stop = None;
+        st.pause = None;
+        st.handle = None;
+    }
+    super::recording::set_playing(false);
+    if let Some(d) = duration {
+        store_position(d);
+        shared.send_playback(SynthMsg::SustainLevel(0.0));
+        shared.send_playback(SynthMsg::AllNotesOff);
+    }
+}
+
 /// Stop playback and unload the current song file (transport returns to the
 /// gray idle state). Recording, if active, is left untouched.
 pub fn close_song(shared: &Arc<SynthShared>) {
@@ -374,6 +433,11 @@ pub fn seek_playback(position_ms: f64, shared: &Arc<SynthShared>) -> Result<(), 
 /// Load a song file and play it from the beginning.
 pub fn start_playback(path: &Path, shared: Arc<SynthShared>) -> Result<(), String> {
     start_playback_internal(path, &shared, 0.0, false)
+}
+
+/// Load a song file without starting playback (opened paused at position 0).
+pub fn load_playback(path: &Path, shared: Arc<SynthShared>) -> Result<(), String> {
+    start_playback_internal(path, &shared, 0.0, true)
 }
 
 fn start_playback_internal(
@@ -612,6 +676,7 @@ fn start_playback_internal(
     st.meta_dirty = false;
     drop(st);
 
+    crate::log::log(format!("song: playback rate {:.2}x", playback_speed()));
     crate::log::log(format!(
         "song: playing {} ({} events, {:.1}s) from {}{}",
         title_log,

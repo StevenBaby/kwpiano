@@ -9,7 +9,7 @@ impl kwp {
             .show(ui, |ui| {
                 let pal = self.pal;
                 let lang = self.lang;
-                let version = env!("CARGO_PKG_VERSION");
+                let version = crate::version_label();
                 let repo = "github.com/StevenBaby/kwpiano";
                 let repo_url = "https://github.com/StevenBaby/kwpiano";
 
@@ -46,7 +46,7 @@ impl kwp {
                             .color(pal.accent),
                     );
                     ui.label(
-                        egui::RichText::new(format!("v{version} · MIDI Piano"))
+                        egui::RichText::new(format!("{version} · MIDI Piano"))
                             .size(11.5)
                             .color(pal.dim),
                     );

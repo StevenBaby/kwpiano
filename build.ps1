@@ -1,4 +1,6 @@
 # Build release exe and copy it to dist\kwpiano-v<version>.exe and dist\kwpiano-latest.exe
+# Use -Fast for local development: skips LTO/single-CGU and skips versioned/32-bit builds.
+param([switch]$Fast)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
@@ -41,6 +43,31 @@ $metaJson = & cargo metadata --no-deps --format-version 1
 if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed" }
 $version = (($metaJson | ConvertFrom-Json).packages | Where-Object { $_.name -eq "kwpiano" } | Select-Object -First 1).version
 if (-not $version) { throw "cannot read kwpiano version from cargo metadata" }
+
+$buildLabel = $null
+if ($Fast) {
+    # Match `cargo fast`: no RUSTFLAGS, so both commands share the incremental cache.
+    Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+    $buildLabel = "v_dbg_" + (Get-Date -Format "HHmmss")
+    $env:KWPIANO_BUILD_LABEL = $buildLabel
+    Write-Host "debug build label: $buildLabel"
+    cargo build --profile fast
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    New-Item -ItemType Directory -Force dist | Out-Null
+    $copied = $false
+    for ($i = 0; $i -lt 10 -and -not $copied; $i++) {
+        try {
+            Copy-Item "target\fast\kwpiano.exe" "dist\kwpiano-latest.exe" -Force -ErrorAction Stop
+            $copied = $true
+        } catch {
+            Stop-KwpianoGracefully
+        }
+    }
+    if (-not $copied) { throw "cannot overwrite dist\kwpiano-latest.exe (still in use)" }
+    Write-Host "fast-built dist\kwpiano-latest.exe ($buildLabel; profile fast; versioned exe/32-bit host untouched)"
+    exit 0
+}
+Remove-Item Env:KWPIANO_BUILD_LABEL -ErrorAction SilentlyContinue
 
 # Strip local machine paths (cargo registry, rustup toolchain, repo root) from
 # panic/debug location strings embedded in the shipped executables.

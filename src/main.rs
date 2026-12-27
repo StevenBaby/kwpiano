@@ -3,6 +3,7 @@
 mod audio;
 mod config;
 mod engine;
+mod export;
 mod instance;
 mod keymap;
 mod keys;
@@ -14,6 +15,12 @@ mod splash;
 mod synth;
 mod ui;
 mod vst;
+
+/// Version text shown in the UI/logs. Debug (`-Fast`) builds inject
+/// KWPIANO_BUILD_LABEL=v_dbg_<HHMMSS> at compile time; releases show vX.Y.Z.
+pub fn version_label() -> &'static str {
+    option_env!("KWPIANO_BUILD_LABEL").unwrap_or(concat!("v", env!("CARGO_PKG_VERSION")))
+}
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -53,6 +60,87 @@ fn splash_preview_secs() -> Option<f64> {
     raw.parse::<f64>().ok().map(|s| s.clamp(0.5, 120.0))
 }
 
+/// Build a DX12/wgpu instance + adapter + device without enumerating every
+/// adapter when possible (adapter enumeration can take ~1s on hybrid/eGPU
+/// systems). Target GPU is matched by trying high-performance/low-power
+/// request_adapter first, falling back to enumeration only when needed.
+pub(crate) fn build_fast_wgpu_existing(
+    target_adapter: Option<&str>,
+) -> Result<eframe::egui_wgpu::WgpuSetupExisting, String> {
+    use eframe::wgpu;
+    let started = std::time::Instant::now();
+    let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    let desc_builder = setup.device_descriptor.clone();
+    let instance = wgpu::Instance::new(setup.instance_descriptor);
+    let t_inst = started.elapsed();
+    log::log(format!(
+        "startup: wgpu instance created in {:.1} ms",
+        t_inst.as_secs_f64() * 1000.0
+    ));
+    let adapter = if let Some(target) = target_adapter {
+        let mut found: Option<wgpu::Adapter> = None;
+        for pref in [
+            wgpu::PowerPreference::HighPerformance,
+            wgpu::PowerPreference::LowPower,
+        ] {
+            if let Ok(a) =
+                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: pref,
+                    compatible_surface: None,
+                    force_fallback_adapter: false,
+                    apply_limit_buckets: false,
+                }))
+            {
+                if a.get_info().name.eq_ignore_ascii_case(target) {
+                    found = Some(a);
+                    break;
+                }
+            }
+        }
+        if found.is_none() {
+            let t_enum = std::time::Instant::now();
+            log::log("startup: wgpu falling back to full adapter enumeration");
+            let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12));
+            log::log(format!(
+                "startup: wgpu enumerate_adapters in {:.1} ms",
+                t_enum.elapsed().as_secs_f64() * 1000.0
+            ));
+            found = adapters
+                .into_iter()
+                .find(|a| a.get_info().name.eq_ignore_ascii_case(target));
+        }
+        found.ok_or_else(|| format!("selected render GPU not found: {target}"))?
+    } else {
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .map_err(|e| format!("no high-performance DX12 adapter: {e}"))?
+    };
+    let adapter_name = adapter.get_info().name;
+    let device_desc = desc_builder(&adapter);
+    let t_dev = std::time::Instant::now();
+    let (device, queue) = pollster::block_on(adapter.request_device(&device_desc))
+        .map_err(|e| format!("request_device: {e}"))?;
+    log::log(format!(
+        "startup: wgpu request_device in {:.1} ms",
+        t_dev.elapsed().as_secs_f64() * 1000.0
+    ));
+    log::log(format!(
+        "startup: fast wgpu setup for {adapter_name} in {:.1} ms",
+        started.elapsed().as_secs_f64() * 1000.0
+    ));
+    Ok(eframe::egui_wgpu::WgpuSetupExisting {
+        instance,
+        adapter,
+        device,
+        queue,
+    })
+}
+
 fn main() -> eframe::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--vst-probe")
         && let Some(target) = std::env::args().nth(2)
@@ -65,8 +153,8 @@ fn main() -> eframe::Result<()> {
     log::init(started);
     splash::init_process_dpi();
     log::log(format!(
-        "kwpiano v{} starting (pid {})",
-        env!("CARGO_PKG_VERSION"),
+        "kwpiano {} starting (pid {})",
+        version_label(),
         std::process::id()
     ));
 
@@ -150,11 +238,16 @@ fn main() -> eframe::Result<()> {
 
     let env_renderer = std::env::var_os("KWPIANO_RENDERER");
     let env_discrete = std::env::var_os("KWPIANO_GL_DISCRETE");
+    let render_cfg = cfg.render_gpu.as_deref().unwrap_or("auto");
+    let selected_adapter = render_cfg
+        .strip_prefix("adapter:")
+        .map(str::to_string)
+        .filter(|s| !s.is_empty());
     let use_wgpu = env_renderer.as_deref().is_some_and(|v| v == "wgpu")
-        || cfg.render_gpu.as_deref() == Some("wgpu");
+        || render_cfg == "wgpu"
+        || selected_adapter.is_some();
     let gpu_discrete = !use_wgpu
-        && (env_discrete.as_deref().is_some_and(|v| v != "0")
-            || cfg.render_gpu.as_deref() == Some("discrete"));
+        && (env_discrete.as_deref().is_some_and(|v| v != "0") || render_cfg == "discrete");
     log::log(format!(
         "startup: renderer plan = {} · env KWPIANO_RENDERER={} KWPIANO_GL_DISCRETE={}",
         if use_wgpu {
@@ -272,11 +365,33 @@ fn main() -> eframe::Result<()> {
     };
 
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
-    if use_wgpu && let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut wgpu_options.wgpu_setup
-    {
-        // DX12 is the stable/fast path on Windows; Vulkan can be slow to
-        // initialize on hybrid laptops.
-        setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+    if use_wgpu {
+        match build_fast_wgpu_existing(selected_adapter.as_deref()) {
+            Ok(existing) => {
+                wgpu_options.wgpu_setup = eframe::egui_wgpu::WgpuSetup::Existing(existing);
+            }
+            Err(e) => {
+                log::log(format!(
+                    "startup: fast wgpu setup failed ({e}); falling back to adapter enumeration"
+                ));
+                if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut wgpu_options.wgpu_setup
+                {
+                    setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+                    if let Some(target) = selected_adapter.clone() {
+                        setup.native_adapter_selector =
+                            Some(std::sync::Arc::new(move |adapters, _surface| {
+                                adapters
+                                    .iter()
+                                    .find(|a| a.get_info().name.eq_ignore_ascii_case(&target))
+                                    .cloned()
+                                    .ok_or_else(|| {
+                                        format!("selected render GPU not found: {target}")
+                                    })
+                            }));
+                    }
+                }
+            }
+        }
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

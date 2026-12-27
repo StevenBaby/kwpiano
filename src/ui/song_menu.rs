@@ -38,7 +38,11 @@ impl kwp {
         dlg = dlg.set_directory(song_dialog_dir());
         if let Some(path) = dlg.pick_file() {
             remember_song_dir(&path);
-            self.song_play(&path);
+            if self.auto_play_on_open {
+                self.song_play(&path);
+            } else if let Err(e) = crate::song::load_playback(&path, self.shared.clone()) {
+                crate::log::log(format!("song: load failed: {e}"));
+            }
         }
     }
 
@@ -142,8 +146,8 @@ impl kwp {
                     egui::Button::new(lang.pick("打开文件…", "Open file…")),
                 )
                 .on_hover_text(lang.pick(
-                    "选择 .fpm 或 MIDI 文件并播放",
-                    "Choose a .fpm or MIDI file and play it",
+                    "选择 .fpm 或 MIDI 文件（按「文件设置」决定是否自动播放）",
+                    "Choose a .fpm or MIDI file (auto-play follows File Settings)",
                 ))
                 .clicked()
             {
@@ -187,6 +191,21 @@ impl kwp {
             }
 
             let has_song = last.is_some() || crate::song::is_playing() || crate::song::is_paused();
+            if ui
+                .add_enabled(
+                    !recording && has_song,
+                    egui::Button::new(lang.pick("导出…", "Export…")),
+                )
+                .on_hover_text(lang.pick(
+                    "将当前歌曲导出为 MP3 / WAV / MP4 / MIDI",
+                    "Export the current song as MP3 / WAV / MP4 / MIDI",
+                ))
+                .clicked()
+            {
+                self.open_export_dialog();
+                egui::Popup::close_all(ui.ctx());
+                return;
+            }
             if ui
                 .add_enabled(
                     !recording && has_song,

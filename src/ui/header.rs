@@ -8,7 +8,7 @@ impl kwp {
         let row_h = 24.0 * s;
         let (rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::hover());
-        let right_w = (374.0 * s).min(rect.width() * 0.55);
+        let right_w = (286.0 * s).min(rect.width() * 0.5);
         let left_rect = Rect::from_min_max(rect.min, Pos2::new(rect.right() - right_w, rect.max.y));
         let right_rect =
             Rect::from_min_max(Pos2::new(rect.right() - right_w, rect.top()), rect.max);
@@ -24,7 +24,7 @@ impl kwp {
                         .strong()
                         .size(18.0 * s),
                 );
-                let ver_text = concat!("v", env!("CARGO_PKG_VERSION"));
+                let ver_text = crate::version_label();
                 let ver_font = egui::FontId::proportional(8.0 * s);
                 let ver_galley = ui
                     .painter()
@@ -393,29 +393,59 @@ impl kwp {
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
             |ui| {
                 self.theme_switch(ui, s);
-                ui.add_space(8.0 * s);
-                ui.spacing_mut().slider_width = 118.0 * s;
-                let vr = ui.add_sized(
-                    [118.0 * s, 22.0 * s],
-                    egui::Slider::new(&mut self.volume, 0.0..=1.0).show_value(false),
-                );
-                if vr.changed() {
-                    self.shared.set_master(self.volume);
-                }
-                if vr.drag_stopped() || vr.clicked() {
-                    let v = self.volume;
-                    crate::config::update(|c| c.volume = Some(v));
-                }
-                ui.label(
-                    egui::RichText::new(self.lang.pick("音量", "VOL"))
-                        .monospace()
-                        .size(9.0 * s)
-                        .color(pal.dim),
-                );
+                ui.add_space(6.0 * s);
+                self.fullscreen_button(ui, s);
                 ui.add_space(8.0 * s);
                 self.song_transport(ui, s);
             },
         );
+    }
+
+    /// Small fullscreen toggle button (icon-only, drawn with four corner marks).
+    pub(super) fn fullscreen_button(&mut self, ui: &mut egui::Ui, s: f32) {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0 * s, 22.0 * s), Sense::click());
+        let resp = resp.on_hover_text(if self.fullscreen {
+            self.lang.pick("退出全屏", "Exit fullscreen")
+        } else {
+            self.lang.pick("全屏显示", "Fullscreen")
+        });
+        if resp.clicked() {
+            self.fullscreen = !self.fullscreen;
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        }
+        let p = ui.painter_at(rect);
+        let r = cr(6.0 * s);
+        let hovered = resp.hovered();
+        let bg = if hovered {
+            rgba(self.pal.text, 20)
+        } else {
+            rgba(self.pal.text, 8)
+        };
+        let border = if hovered {
+            rgba(self.pal.text, 70)
+        } else {
+            rgba(self.pal.text, 26)
+        };
+        p.rect_filled(rect, r, bg);
+        p.rect_stroke(rect, r, Stroke::new(1.0 * s, border), StrokeKind::Inside);
+        let col = if hovered {
+            self.pal.text
+        } else {
+            rgba(self.pal.text, 190)
+        };
+        let cx = rect.center().x;
+        let cy = rect.center().y;
+        let arm = 3.2 * s;
+        let len = 4.2 * s;
+        let stroke = Stroke::new(1.4 * s, col);
+        // Four outward corners (expanded when fullscreen, inward when normal).
+        for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            let x = cx + sx * arm;
+            let y = cy + sy * arm;
+            p.line_segment([Pos2::new(x, y), Pos2::new(x - sx * len, y)], stroke);
+            p.line_segment([Pos2::new(x, y), Pos2::new(x, y - sy * len)], stroke);
+        }
     }
 
     /// Animated pill toggle switch for light/dark theme (knob right = dark).

@@ -9,7 +9,29 @@ impl kwp {
             .max_height(scroll_h)
             .show(ui, |ui| {
                 ui.label(
-                    egui::RichText::new(self.lang.pick("走带栏按钮", "Transport bar buttons"))
+                    egui::RichText::new(self.lang.pick("文件打开", "File opening")).strong(),
+                );
+                ui.add_space(4.0);
+                if ui
+                    .checkbox(
+                        &mut self.auto_play_on_open,
+                        self.lang
+                            .pick("打开文件后自动播放", "Auto-play after opening a file"),
+                    )
+                    .on_hover_text(self.lang.pick(
+                        "开启：打开 .fpm / MIDI 文件后立即播放；关闭：只载入文件并停在开头，按播放键再开始",
+                        "On: open a .fpm / MIDI file and start playing; Off: load the file paused at the start until Play is pressed",
+                    ))
+                    .changed()
+                {
+                    let on = self.auto_play_on_open;
+                    crate::config::update(|c| c.auto_play_on_open = Some(on));
+                    crate::log::log(format!("file settings: auto-play on open {on}"));
+                }
+                ui.add_space(8.0);
+
+                ui.label(
+                    egui::RichText::new(self.lang.pick("工具栏按钮", "Toolbar buttons"))
                         .strong(),
                 );
                 ui.add_space(4.0);
@@ -19,8 +41,8 @@ impl kwp {
                         self.lang.pick("显示保存按钮", "Show Save button"),
                     )
                     .on_hover_text(self.lang.pick(
-                        "在走带栏显示保存按钮，用于将 FPM 文件信息写回当前 .fpm 文件",
-                        "Show the Save button in the transport bar to write FPM metadata back to the current .fpm file",
+                        "在工具栏显示保存按钮，用于将 FPM 文件信息写回当前 .fpm 文件",
+                        "Show the Save button in the toolbar to write FPM metadata back to the current .fpm file",
                     ))
                     .changed()
                 {
@@ -34,8 +56,8 @@ impl kwp {
                         self.lang.pick("显示另存为按钮", "Show Save As button"),
                     )
                     .on_hover_text(self.lang.pick(
-                        "在走带栏显示另存为按钮，用于将当前 .fpm 另存为新文件",
-                        "Show the Save As button in the transport bar to save the current .fpm as a new file",
+                        "在工具栏显示另存为按钮，用于将当前 .fpm 另存为新文件",
+                        "Show the Save As button in the toolbar to save the current .fpm as a new file",
                     ))
                     .changed()
                 {

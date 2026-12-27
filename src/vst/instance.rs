@@ -96,6 +96,22 @@ impl VstInstance {
         save_state_blob(&key, &self.path, &blob)
     }
 
+    pub(super) fn state_blob(&self) -> Result<Vec<u8>, String> {
+        let plugin = self
+            .plugin
+            .lock()
+            .map_err(|_| "plugin lock poisoned".to_string())?;
+        plugin.save_state().map_err(|e| e.to_string())
+    }
+
+    pub(super) fn apply_state_blob(&self, blob: &[u8]) -> Result<(), String> {
+        let mut plugin = self
+            .plugin
+            .lock()
+            .map_err(|_| "plugin lock poisoned".to_string())?;
+        plugin.load_state(blob).map_err(|e| e.to_string())
+    }
+
     pub(super) fn render(
         &self,
         buffers: &mut Option<AudioBuffers>,

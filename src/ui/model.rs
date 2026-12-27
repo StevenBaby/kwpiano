@@ -73,30 +73,37 @@ pub(super) enum VstGroup {
 }
 
 /// Renderer / GPU preference (restart required to take effect).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub(super) enum RenderGpu {
+    /// System-default OpenGL GPU (fastest startup).
     #[default]
     Auto,
+    /// Explicit DX12/wgpu adapter picked by name.
+    Adapter(String),
+    /// Legacy config value.
     Discrete,
+    /// Legacy config value.
     Wgpu,
 }
 
 impl RenderGpu {
-    pub(super) const ALL: [Self; 3] = [Self::Auto, Self::Discrete, Self::Wgpu];
-
     pub(super) fn from_key(key: Option<&str>) -> Self {
         match key {
             Some("discrete") => Self::Discrete,
             Some("wgpu") => Self::Wgpu,
+            Some(s) if s.starts_with("adapter:") => {
+                Self::Adapter(s["adapter:".len()..].to_string())
+            }
             _ => Self::Auto,
         }
     }
 
-    pub(super) fn key(self) -> &'static str {
+    pub(super) fn key(&self) -> String {
         match self {
-            Self::Auto => "auto",
-            Self::Discrete => "discrete",
-            Self::Wgpu => "wgpu",
+            Self::Auto => "auto".to_string(),
+            Self::Discrete => "discrete".to_string(),
+            Self::Wgpu => "wgpu".to_string(),
+            Self::Adapter(n) => format!("adapter:{n}"),
         }
     }
 }
@@ -392,6 +399,56 @@ pub(super) struct LayoutKey {
     /// Windows virtual-key code (drives the kwpiano keymap lookup + tests).
     #[allow(dead_code)]
     pub(super) vk: u16,
+}
+
+/// Export dialog state (separate viewport window).
+#[derive(Clone)]
+pub(super) struct ExportDialogState {
+    pub(super) source: PathBuf,
+    pub(super) title: String,
+    pub(super) format: crate::export::ExportFormat,
+    pub(super) output: String,
+    pub(super) sample_rate: u32,
+    pub(super) wav_bits: u8,
+    pub(super) mp3_kbps: u32,
+    pub(super) mp4_res_idx: usize,
+    pub(super) mp4_fps_num: u32,
+    pub(super) mp4_fps_den: u32,
+    pub(super) mp4_video_mbps: u32,
+    pub(super) mp4_audio_kbps: u32,
+    pub(super) mp4_export_audio: bool,
+    pub(super) playback_speed: f32,
+    pub(super) overwrite_existing: bool,
+    pub(super) encoder: crate::export::ExportEncoder,
+    pub(super) export_render_gpu: crate::export::ExportRenderGpu,
+    pub(super) gpu: crate::export::ExportGpu,
+    pub(super) midi_ppqn: u16,
+    pub(super) progress: f32,
+    pub(super) status: String,
+    pub(super) running: bool,
+    pub(super) error: Option<String>,
+    pub(super) done: Option<String>,
+    pub(super) started_at: Option<std::time::Instant>,
+    pub(super) center: bool,
+    /// Last measured content height for auto-fitting the export viewport.
+    pub(super) auto_h: f32,
+}
+
+/// Active offline frame renderer for MP4 export (virtual clock driven by the UI).
+pub(super) struct OfflineVideoRender {
+    pub(super) fps_num: u32,
+    pub(super) fps_den: u32,
+    pub(super) total_frames: u64,
+    pub(super) next_frame: u64,
+    pub(super) tx: std::sync::mpsc::SyncSender<crate::export::VideoFrame>,
+    pub(super) aborted: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(super) virtual_dt: f32,
+    pub(super) started: std::time::Instant,
+    pub(super) capture_w: u32,
+    pub(super) capture_h: u32,
+    pub(super) window_logical: (f32, f32),
+    pub(super) voice_timeline: std::sync::Arc<std::sync::Mutex<crate::export::VoiceTimeline>>,
+    pub(super) render_device: Option<crate::export::ExportRenderDevice>,
 }
 
 /// Fade-out state of one chord chip slot (-2 all merged, -1 MIDI, 0 left, 1 right).

@@ -4,6 +4,7 @@
 //! computer-keyboard layout and the 88-key piano keyboard.
 
 mod app;
+mod export_ui;
 mod footer;
 mod header;
 mod keyboard;
@@ -14,6 +15,7 @@ mod layout;
 mod log_ui;
 mod model;
 mod nocturne;
+mod offscreen;
 mod piano;
 mod piano3d;
 mod piano_model_ui;
@@ -97,6 +99,17 @@ pub struct kwp {
     theme_t: f32,
     pal: Palette,
     show_log: bool,
+    fullscreen: bool,
+    /// Export dialog window state and background export progress receiver.
+    export_dialog: Option<ExportDialogState>,
+    export_rx: Option<std::sync::mpsc::Receiver<crate::export::ExportMsg>>,
+    export_video_tx: Option<std::sync::mpsc::SyncSender<crate::export::VideoFrame>>,
+    export_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    export_ffmpeg_pid: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    offline_video: Option<OfflineVideoRender>,
+    offscreen_renderer: Option<offscreen::OffscreenRenderer>,
+    wgpu_offscreen: Option<offscreen::WgpuOffscreenRenderer>,
+    export_preview_tex: Option<egui::TextureHandle>,
     /// Prelude (kwp-core1) built-in synth control window.
     show_prelude: bool,
     center_prelude: bool,
@@ -150,6 +163,12 @@ pub struct kwp {
     /// On-screen computer keyboard layout (default: standard 104-key).
     layout_kind: KeyboardLayout,
     render_gpu: RenderGpu,
+    /// Render GPU setting active in the running process (before restart).
+    render_gpu_active: RenderGpu,
+    /// Cached DXGI adapter list: (name, is_discrete).
+    gpu_cache: Option<Vec<(String, bool)>>,
+    /// Background GPU enumeration receiver (filled on first Interface tab open).
+    gpu_probe_rx: Option<std::sync::mpsc::Receiver<Vec<(String, bool)>>>,
     graphics_quality: GraphicsQuality,
     pending_fit: bool,
     /// Deferred startup IO stage (see [`IoStage`]).
@@ -210,6 +229,7 @@ pub struct kwp {
     /// Show Save / Save As buttons in the transport bar (default off).
     show_save_button: bool,
     show_save_as_button: bool,
+    auto_play_on_open: bool,
     /// Channel colours in slot order: -2 (all merged), -1 (MIDI), 0 (left), 1 (right).
     channel_colors: [Color32; 4],
     /// Keygroup Copy settings clipboard (in-app).
@@ -281,6 +301,27 @@ pub struct kwp {
     cjk_font_rx: Option<std::sync::mpsc::Receiver<egui::FontDefinitions>>,
     cjk_font_pending: bool,
     message: Option<String>,
+}
+
+/// Enumerate DX12 adapters via wgpu: (name, is_discrete).
+pub(crate) fn enumerate_gpu_adapters() -> Vec<(String, bool)> {
+    let setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    let mut desc = setup.instance_descriptor;
+    desc.backends = eframe::wgpu::Backends::DX12;
+    let instance = eframe::wgpu::Instance::new(desc);
+    let adapters = pollster::block_on(instance.enumerate_adapters(eframe::wgpu::Backends::DX12));
+    let mut out: Vec<(String, bool)> = Vec::new();
+    for a in adapters {
+        let info = a.get_info();
+        if info.device_type == eframe::wgpu::DeviceType::Cpu {
+            continue;
+        }
+        let discrete = info.device_type == eframe::wgpu::DeviceType::DiscreteGpu;
+        if !out.iter().any(|(n, _)| n == &info.name) {
+            out.push((info.name, discrete));
+        }
+    }
+    out
 }
 
 impl kwp {
@@ -657,6 +698,16 @@ impl kwp {
                 Palette::light()
             },
             show_log: false,
+            fullscreen: false,
+            export_dialog: None,
+            export_rx: None,
+            export_video_tx: None,
+            export_cancel: None,
+            export_ffmpeg_pid: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
+            offline_video: None,
+            offscreen_renderer: None,
+            wgpu_offscreen: None,
+            export_preview_tex: None,
             show_prelude: false,
             center_prelude: false,
             builtin_engine,
@@ -681,7 +732,7 @@ impl kwp {
             log_selection_range: None,
             log_tab: LogTab::Output,
             show_settings: false,
-            settings_tab: SettingsTab::Audio,
+            settings_tab: SettingsTab::Interface,
             about_icon: None,
             center_log: false,
             center_settings: false,
@@ -697,7 +748,10 @@ impl kwp {
                 .as_deref()
                 .and_then(KeyboardLayout::from_key)
                 .unwrap_or(KeyboardLayout::Full104),
-            render_gpu,
+            render_gpu: render_gpu.clone(),
+            render_gpu_active: render_gpu,
+            gpu_cache: None,
+            gpu_probe_rx: None,
             graphics_quality: GraphicsQuality::from_key(cfg.graphics_quality.as_deref()),
             pending_fit: true,
             io_stage: IoStage::WaitFirstFrame,
@@ -742,6 +796,7 @@ impl kwp {
             center_song_meta: false,
             show_save_button: cfg.show_save_button.unwrap_or(false),
             show_save_as_button: cfg.show_save_as_button.unwrap_or(false),
+            auto_play_on_open: cfg.auto_play_on_open.unwrap_or(true),
             channel_colors,
             keygroup_clipboard: None,
             midi_in_channel: midi_in_channel0,

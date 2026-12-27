@@ -120,7 +120,8 @@ pub(super) fn run(
 
         let fg = app_is_foreground(pid);
         let bg_play = background_play.load(Ordering::Relaxed);
-        let active = (fg || bg_play) && enabled.load(Ordering::Relaxed);
+        let active =
+            (fg || bg_play) && enabled.load(Ordering::Relaxed) && !crate::song::input_locked();
         // Foreground: block system shortcut combinations (Win, Alt+Tab,
         // Ctrl+Esc, Alt+F4, …) while normal keys still reach the app.
         // Background: block only the Windows keys globally while the setting

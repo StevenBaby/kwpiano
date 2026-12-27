@@ -29,6 +29,11 @@ pub fn is_playing() -> bool {
     PLAYING.load(Ordering::Relaxed)
 }
 
+/// Used by the offline virtual playback driver.
+pub(super) fn set_playing(on: bool) {
+    PLAYING.store(on, Ordering::SeqCst);
+}
+
 pub fn start_recording() {
     if let Ok(mut r) = recorder_lock().lock() {
         r.active = true;

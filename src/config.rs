@@ -223,6 +223,9 @@ pub struct Config {
     /// Show the Save As button in the transport bar (default false).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_save_as_button: Option<bool>,
+    /// Start song playback right after opening a file (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_play_on_open: Option<bool>,
     /// Legacy RGB colours for input channels -1 (MIDI), 0 (left), 1 (right).
     /// Migrated into `channels` on load; no longer written.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -41,8 +41,8 @@ fn open_log_file() {
     {
         let _ = writeln!(
             f,
-            "===== kwpiano v{} start (pid {}) @ {} =====",
-            env!("CARGO_PKG_VERSION"),
+            "===== kwpiano {} start (pid {}) @ {} =====",
+            crate::version_label(),
             std::process::id(),
             local_stamp()
         );

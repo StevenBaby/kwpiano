@@ -68,13 +68,13 @@ impl kwp {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             let tab_font = egui::FontId::proportional(12.0);
                             for (tab, zh, en) in [
+                                (SettingsTab::Interface, "界面", "Interface"),
                                 (SettingsTab::Audio, "音频", "Audio"),
                                 (SettingsTab::Midi, "MIDI", "MIDI"),
                                 (SettingsTab::Sound, "声音", "Sound"),
                                 (SettingsTab::Engine, "引擎", "Engine"),
                                 (SettingsTab::File, "文件", "File"),
                                 (SettingsTab::Channels, "通道", "Channels"),
-                                (SettingsTab::Interface, "界面", "Interface"),
                                 (SettingsTab::Advanced, "高级", "Advanced"),
                                 (SettingsTab::About, "关于", "About"),
                             ] {

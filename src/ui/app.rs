@@ -96,9 +96,54 @@ impl eframe::App for kwp {
             ));
             crate::splash::close();
         }
+        let ctx = ui.ctx().clone();
+        if self.offline_video.is_some() {
+            // Offline MP4 export renders frames into an offscreen FBO; show the
+            // latest rendered frame as a live preview instead of a blank window.
+            let bg = self.pal.bg;
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(bg).inner_margin(egui::Margin::ZERO))
+                .show(ui, |ui| {
+                    if let Some(tex) = self.export_preview_tex.as_ref() {
+                        let area = ui.max_rect();
+                        let ts = tex.resolution_vec2();
+                        if ts.x > 0.0 && ts.y > 0.0 {
+                            let scale = (area.width() / ts.x).min(area.height() / ts.y);
+                            let rect = egui::Rect::from_center_size(area.center(), ts * scale);
+                            ui.painter().image(
+                                tex.id(),
+                                rect,
+                                egui::Rect::from_min_max(
+                                    egui::Pos2::ZERO,
+                                    egui::Pos2::new(1.0, 1.0),
+                                ),
+                                egui::Color32::WHITE,
+                            );
+                        }
+                    }
+                });
+            self.export_dialog_window(&ctx);
+            let offload = self.offline_video.as_ref().and_then(|ov| {
+                ov.render_device
+                    .as_ref()
+                    .map(|rd| (rd.device.clone(), rd.queue.clone()))
+            });
+            if self.offline_video.is_some() {
+                if let Some((device, queue)) = offload {
+                    self.run_offscreen_batch_wgpu(&ctx, device, queue);
+                } else if let Some(rs) = frame.wgpu_render_state() {
+                    let device = rs.device.clone();
+                    let queue = rs.queue.clone();
+                    self.run_offscreen_batch_wgpu(&ctx, device, queue);
+                } else {
+                    self.schedule_offscreen_batch(&ctx, ui);
+                }
+            }
+            ctx.request_repaint();
+            return;
+        }
         let dt = (now - self.last_tick).as_secs_f32().clamp(0.0005, 0.05);
         self.last_tick = now;
-        let ctx = ui.ctx().clone();
         self.poll_deferred_io(&ctx);
         self.poll_vst_runtime(&ctx);
 
@@ -129,6 +174,9 @@ impl eframe::App for kwp {
         // Computer keyboard: actions from the polling thread (note events go
         // straight into the synth queue there).
         while let Some(action) = self.kbd.poll() {
+            if self.offline_video.is_some() || crate::song::input_locked() {
+                continue;
+            }
             match action {
                 crate::keys::KeyAction::StateChanged => self.save_play_state(),
                 crate::keys::KeyAction::SongPlay => {
@@ -189,53 +237,7 @@ impl eframe::App for kwp {
         // Only keep repainting at 60 fps while something visible is actually
         // changing (key glow fade, keycaps, level meters), not merely because a
         // voice is still decaying silently/reverbing.
-        let mut animating = false;
-        for n in 0..128u8 {
-            let held = snap.is_held(n);
-            let on = snap.is_on(n);
-            let h = &mut self.heat[n as usize];
-            if held {
-                // Key physically down: light up fully.
-                *h = (*h + dt * 22.0).min(1.0);
-            } else if on {
-                // Key released but kept alive by the sustain pedal: fade out
-                // over the configured active-note decay time.
-                let decay_secs = self.active_note_decay.max(0.05);
-                *h = (*h - dt / decay_secs).max(0.0);
-            } else if *h > 0.0 {
-                // Released without sustain: quick glow fade.
-                *h = (*h - dt * 3.5).max(0.0);
-            }
-            if *h > 0.002 {
-                animating = true;
-            }
-        }
-        // Per-keycap glow for the computer-keyboard layout: driven only by the
-        // physical keys actually held down (+ the keycap under the mouse), so
-        // keys that share a pitch no longer light up together and MIDI notes
-        // do not light the computer keyboard.
-        for vk in 0..256u16 {
-            let target = if self.kbd.is_pressed(vk)
-                || self.mouse_layout_vk == Some(vk)
-                || crate::song::song_key_held(vk)
-            {
-                1.0
-            } else {
-                0.0
-            };
-            let h = &mut self.key_heat[vk as usize];
-            if *h < target {
-                *h = (*h + dt * 22.0).min(target);
-            } else if *h > target {
-                *h = (*h - dt * 3.5).max(target);
-            }
-            if *h > 0.002 {
-                animating = true;
-            }
-        }
-        if (snap.peak_l - self.peak_l).abs() > 0.002 || (snap.peak_r - self.peak_r).abs() > 0.002 {
-            animating = true;
-        }
+        let animating = self.tick_visual_state(&snap, dt);
 
         if let Some(cpu) = frame.info().cpu_usage {
             if self.first_frame && !self.first_paint_logged {
@@ -299,73 +301,8 @@ impl eframe::App for kwp {
         self.theme_t = theme_t;
         self.pal = Palette::mix(&Palette::dark(), &Palette::light(), theme_t);
 
-        let bg = self.pal.bg;
-        let mut content_h = 0.0f32;
-        let mut layout_h_used = 0.0f32;
-        let mut gap_used = 0.0f32;
-        let panel = egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(bg).inner_margin(egui::Margin::ZERO))
-            .show(ui, |ui| {
-                egui::Frame::NONE
-                    .inner_margin(egui::Margin::symmetric(
-                        (16.0 * s).round() as i8,
-                        (10.0 * s).round() as i8,
-                    ))
-                    .show(ui, |ui| {
-                        let content_top = ui.cursor().top();
-                        let t_hdr = std::time::Instant::now();
-                        self.header(ui, s);
-                        if self.perf_log {
-                            self.perf_acc[1] += t_hdr.elapsed().as_secs_f64() * 1000.0;
-                        }
-                        ui.add_space(8.0 * s);
-
-                        // Info card on top, the FreePiano computer-keyboard layout in
-                        // the middle, the 88-key piano at the bottom.
-                        let t_stage = std::time::Instant::now();
-                        self.paint_stage(ui, s, &snap, dt);
-                        if self.perf_log {
-                            self.perf_acc[2] += t_stage.elapsed().as_secs_f64() * 1000.0;
-                        }
-                        ui.add_space(8.0 * s);
-
-                        // Reserve room for the piano card below the layout card
-                        // (the status footer lives inside the layout card).
-                        let mut reserved = 8.0 * s;
-                        if self.show_piano {
-                            reserved += PIANO_H * s;
-                        }
-                        if self.show_layout {
-                            // Cap the layout card at its natural height; when the
-                            // window is taller the extra space becomes the gap
-                            // between the layout card and the bottom-aligned piano.
-                            let natural_layout = LAYOUT_FIT_H * s;
-                            let lh = (ui.available_height() - reserved)
-                                .max(200.0 * s)
-                                .min(natural_layout);
-                            let t_layout = std::time::Instant::now();
-                            self.paint_layout(ui, s, lh);
-                            if self.perf_log {
-                                self.perf_acc[3] += t_layout.elapsed().as_secs_f64() * 1000.0;
-                            }
-                            layout_h_used = lh;
-                            ui.add_space(8.0 * s);
-                        }
-                        if self.show_piano {
-                            let rem = (ui.available_height() - PIANO_H * s).max(0.0);
-                            if rem > 0.0 {
-                                ui.add_space(rem);
-                                gap_used = rem;
-                            }
-                            let t_piano = std::time::Instant::now();
-                            self.paint_piano(ui, s, PIANO_H * s, &snap);
-                            if self.perf_log {
-                                self.perf_acc[4] += t_piano.elapsed().as_secs_f64() * 1000.0;
-                            }
-                        }
-                        content_h = ui.min_rect().bottom() - content_top;
-                    });
-            });
+        let (panel_response, content_h, layout_h_used, gap_used) =
+            self.paint_main_panel(ui, s, &snap, dt);
 
         self.vst_loading_overlay(&ctx, s);
 
@@ -387,7 +324,7 @@ impl eframe::App for kwp {
         }
 
         // Right-click anywhere → MIDI input / preset / terminal / settings.
-        panel.response.container_context_menu(|ui| {
+        panel_response.container_context_menu(|ui| {
             // While editing the keyboard layout, right-clicking a keycap opens
             // the key-binding dialog instead of the main context menu.
             if self.keymap_edit_context_opened {
@@ -821,6 +758,22 @@ impl eframe::App for kwp {
         self.nocturne_window(&ctx);
         self.keymap_editor_window(&ctx);
         self.song_meta_window(&ctx);
+        if self.offline_video.is_some() {
+            ctx.memory_mut(|m| m.stop_text_input());
+            egui::Area::new(egui::Id::unique("kwpiano-export-input-lock"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::Pos2::ZERO)
+                .show(&ctx, |ui| {
+                    let rect =
+                        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(win_w, win_h));
+                    ui.interact(
+                        rect,
+                        egui::Id::unique("kwpiano-export-input-lock-hit"),
+                        egui::Sense::click_and_drag(),
+                    );
+                });
+        }
+        self.export_dialog_window(&ctx);
 
         // Repaint policy: keep frames coming while sound/glow/meter animates and
         // let vsync pace them (a fixed 16 ms timer on top of vsync made frames
@@ -828,7 +781,10 @@ impl eframe::App for kwp {
         // MIDI / keyboard threads wake us immediately when events arrive.
         let recently_input =
             now.saturating_duration_since(self.last_input) < Duration::from_millis(90);
-        if self.io_stage != IoStage::Done {
+        if self.offline_video.is_some() {
+            // Offline export drives frames as fast as the renderer can paint.
+            ctx.request_repaint();
+        } else if self.io_stage != IoStage::Done {
             // A few startup frames need to follow immediately.
             ctx.request_repaint();
         } else if animating

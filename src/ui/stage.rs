@@ -831,15 +831,64 @@ impl kwp {
             }
         }
 
-        // ---- right: output meter + voices / sustain / bend
+        // ---- right: master volume slider (replaces OUTPUT) + meters / voices / sustain / bend
         let rx = inner.right() - right_w;
+        let vol_label = self.lang.pick("音量", "VOL");
         p.text(
             Pos2::new(rx, top),
             Align2::LEFT_TOP,
-            self.lang.pick("输出", "OUTPUT"),
-            FontId::monospace(9.0 * s),
+            vol_label,
+            FontId::monospace(8.6 * s),
             pal.dim,
         );
+        let track_x0 = rx + 28.0 * s;
+        let track_x1 = rx + right_w;
+        let vol_cy = top + 5.0 * s;
+        let vol_track_h = 4.0 * s;
+        let vol_hit = Rect::from_min_max(
+            Pos2::new(track_x0 - 4.0 * s, top - 5.0 * s),
+            Pos2::new(track_x1 + 4.0 * s, top + 15.0 * s),
+        );
+        let vol_resp = ui.interact(
+            vol_hit,
+            ui.scope_id().with("stage-master-volume"),
+            Sense::click_and_drag(),
+        );
+        if vol_resp.dragged() || vol_resp.clicked() {
+            if let Some(pos) = vol_resp.interact_pointer_pos() {
+                let t = ((pos.x - track_x0) / (track_x1 - track_x0).max(1.0)).clamp(0.0, 1.0);
+                self.volume = t;
+                self.shared.set_master(t);
+            }
+        }
+        if vol_resp.drag_stopped() || vol_resp.clicked() {
+            let v = self.volume;
+            crate::config::update(|c| c.volume = Some(v));
+        }
+        if vol_resp.hovered() || vol_resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let vol_track = Rect::from_min_size(
+            Pos2::new(track_x0, vol_cy - vol_track_h * 0.5),
+            Vec2::new(track_x1 - track_x0, vol_track_h),
+        );
+        p.rect_filled(vol_track, cr(vol_track_h * 0.5), pal.grid);
+        let vol_frac = self.volume.clamp(0.0, 1.0);
+        let vol_knob_x = track_x0 + (track_x1 - track_x0) * vol_frac;
+        if vol_knob_x > track_x0 + 1.0 * s {
+            p.rect_filled(
+                Rect::from_min_max(vol_track.min, Pos2::new(vol_knob_x, vol_track.max.y)),
+                cr(vol_track_h * 0.5),
+                accent,
+            );
+        }
+        let knob_r = if vol_resp.hovered() || vol_resp.dragged() {
+            4.6 * s
+        } else {
+            3.8 * s
+        };
+        p.circle_filled(Pos2::new(vol_knob_x, vol_cy), knob_r + 1.3 * s, pal.panel);
+        p.circle_filled(Pos2::new(vol_knob_x, vol_cy), knob_r, accent);
         let k_att = (dt * 30.0).min(1.0);
         let k_rel = (dt * 7.0).min(1.0);
         self.peak_l += (snap.peak_l - self.peak_l)

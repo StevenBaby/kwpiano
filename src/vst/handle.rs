@@ -277,6 +277,23 @@ impl VstHandle {
         }
     }
 
+    /// Capture the live plug-in's full parameter/state blob in memory.
+    pub fn state_blob(&self) -> Result<Vec<u8>, String> {
+        match &self.inner {
+            VstInner::Vst3(v) => v.state_blob(),
+            VstInner::Vst2(v) => v.save_state(),
+            VstInner::Vst2_32(v) => v.save_state(),
+        }
+    }
+
+    pub fn apply_state_blob(&self, blob: &[u8]) -> Result<(), String> {
+        match &self.inner {
+            VstInner::Vst3(v) => v.apply_state_blob(blob),
+            VstInner::Vst2(v) => v.load_state(blob),
+            VstInner::Vst2_32(v) => v.load_state(blob),
+        }
+    }
+
     /// Render one block; returns whether audio processing ran successfully.
     fn render(
         &self,
@@ -778,6 +795,21 @@ pub fn spawn_preload(path: PathBuf, sample_rate: u32) -> VstPreload {
         }
     });
     VstPreload { path, started, rx }
+}
+
+/// Load a private VST instance for offline audio rendering (no editor host).
+pub fn load_offline(path: &Path, sample_rate: u32) -> Result<Arc<VstHandle>, String> {
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        load_inner(path, sample_rate)
+    }));
+    match res {
+        Ok(Ok(inner)) => Ok(Arc::new(VstHandle {
+            inner,
+            editor: None,
+        })),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err("plug-in loader panicked".to_string()),
+    }
 }
 
 fn load_inner(path: &Path, sample_rate: u32) -> Result<VstInner, String> {
