@@ -17,8 +17,11 @@ kwpiano is a Windows piano performance and practice tool: open it and play. It s
 - **VST instrument support**: VST3, 64-bit VST2 and 32-bit VST2 instruments, with a built-in plugin manager, plugin editors, and automatic plugin state saving/restoring.
 - **System sound source**: Microsoft GS Wavetable Synth.
 - **Flexible key mapping**: 104-key and 61-key computer-keyboard layouts with left/right hand zones; import kwpiano `.map` mappings (FreePiano-compatible format) and visually edit key bindings, channels, velocity, octave, key signature and special functions.
-- **Song playback and recording**: play FreePiano `.fpm` and Standard MIDI `.mid` / `.midi` files; record and save as `.fpm`; includes progress bar, pause/resume, seek, loop playback, recent files and close file.
-- **Friendly interface**: dark/light themes, Chinese/English switching, adjustable graphics quality, active-note fade time, Sustain button blink hint, window-state memory, and minimize to tray.
+- **Song playback and recording**: play FreePiano `.fpm` and Standard MIDI `.mid` / `.midi` files; record and save as `.fpm`; includes progress bar, pause/resume, seek, loop playback, 0.5×–2× playback speed, recent files and close file.
+- **Song export without ffmpeg**: export MIDI / MP3 / WAV / MP4 from the File menu. Built-in LAME (MP3) and OpenH264 + FDK-AAC + MP4 muxer (MP4) encoders work out of the box; optional FFmpeg mode adds NVENC / QSV / AMF hardware encoding when ffmpeg is installed.
+- **Offline video and VST rendering**: MP4 export renders the full UI frame by frame on the GPU at 12–60 fps (including 23.976) up to 4K, with optional audio track, sample rate, bitrate and playback speed; current VST instruments (VST3 / VST2 64-bit / 32-bit VST2) are rendered offline with their loaded state.
+- **Render GPU control**: choose Auto or a specific detected GPU for the main window, and pick a separate GPU for MP4 export without restarting the app.
+- **Friendly interface**: dark/light themes, fullscreen button, Chinese/English switching, adjustable graphics quality, active-note fade time, Sustain button blink hint, window-state memory, no-flash maximized startup, and minimize to tray.
 - **Low-latency audio**: WASAPI shared mode, WASAPI exclusive mode and ASIO output.
 - **Portable**: settings, keymaps, user engines, song folder and logs live next to the executable by default; when the program folder is not writable, `%APPDATA%\kwpiano` is used automatically.
 
@@ -28,6 +31,7 @@ kwpiano is a Windows piano performance and practice tool: open it and play. It s
 2. Play directly with your computer keyboard, MIDI keyboard or mouse; the on-screen piano keys and keycaps light up in real time.
 3. Right-click the main window, or press `Ctrl+,` to open Settings and choose audio output, MIDI input, sound source, keyboard layout, language and interface options.
 4. Use the transport buttons in the top bar to open files, record, play/pause, stop and toggle loop playback; `.fpm`, `.mid` and `.midi` are supported.
+5. To export a song, right-click the main window and choose **File → Export…**; pick MIDI / MP3 / WAV / MP4 and configure format options in the export dialog.
 
 ## Default Computer Keyboard Controls
 
@@ -44,7 +48,7 @@ These bindings can be changed in the right-click Keyboard map menu: switch bundl
 
 ## Interface and Playing
 
-- **Top status bar**: shows the current sound source, MIDI input, volume and theme switch.
+- **Top status bar**: shows the current sound source, MIDI input, volume, theme switch and fullscreen button.
 - **Performance card**: shows the last note, held notes and chord, L/R level meters, voice count and sustain state.
 - **Computer keyboard layout**: 104-key full size or 61-key compact layout; keycaps show note names or numbered solfège; only actually pressed keys light up.
 - **88-key piano**: 2D flat and 3D top-down views; keys light up by pitch, and notes held by sustain fade out smoothly after release.
@@ -67,10 +71,22 @@ These bindings can be changed in the right-click Keyboard map menu: switch bundl
 - Supports pause/resume, drag-to-seek progress, loop playback and remembering the last opened folder.
 - The File menu keeps recent playback and close file shortcuts.
 
+## Song Export
+
+- Right-click the main window and choose **File → Export…**; formats: MIDI / MP3 / WAV / MP4.
+- **MP3 / WAV / MP4**: offline audio rendering with the current sound source (built-in engines or the active VST instrument). GS Wavetable Synth cannot be rendered offline and automatically falls back to the built-in engine.
+- **MP4**: GPU offscreen rendering of the complete UI frame by frame, with resolutions from 1280×720 to 3840×2160, 12 / 15 / 23.976 / 24 / 25 / 30 / 48 / 50 / 60 fps, video bitrate, optional audio track, sample rate and audio bitrate.
+- **Encoders**: Built-in encoder is the default and needs no external tools — LAME for MP3, OpenH264 + FDK-AAC + MP4 muxer for MP4. If ffmpeg is detected, it appears as an optional encoder with hardware acceleration (NVENC / QSV / AMF) or CPU encoding.
+- **Export Render GPU**: choose which detected GPU renders the MP4 frames (same as window / a specific GPU / compatible DX12) independently of the main window setting.
+- **Export Speed**: 0.5× / 0.75× / 1× / 1.25× / 1.5× / 2×, synchronized with the main playback speed; audio, video duration and the offline UI timeline are all scaled.
+- **Export dialog**: auto-fitting height, Format label, output path picker, overwrite confirmation on every Start click, optional “Auto-overwrite existing file” checkbox (off by default), progress with rendering fps / speed and remaining time, and safe cancellation (existing target files are preserved until a successful export replaces them atomically).
+- **File settings**: “Auto-play after opening a file”, recent-file handling and “Toolbar buttons” visibility can be configured in Settings → File.
+
 ## System Requirements
 
 - Windows 10 / 11 (64-bit)
 - An audio device supporting WASAPI; ASIO output requires an ASIO driver
+- No external encoder is required: MP3 / MP4 export uses built-in encoders. FFmpeg (with NVENC / QSV / AMF or CPU encoding) is optional and only used if installed
 - For 32-bit VST2 plugins, keep `kwpiano-vst2-host32-v*.exe` next to the main executable; other sound sources work without it
 - VST plugins are third-party software and are governed by their own licenses
 
