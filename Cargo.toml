@@ -40,7 +40,7 @@ rfd = { version = "0.18", default-features = false }
 # Direct window geometry access for saving/restoring the last window state.
 winit = "0.30"
 # Pump the editor window message queue on its owning thread.
-winapi = { version = "0.3", features = ["winuser", "wingdi", "shellapi", "libloaderapi", "synchapi", "errhandlingapi", "handleapi"] }
+winapi = { version = "0.3", features = ["winuser", "wingdi", "shellapi", "libloaderapi", "synchapi", "errhandlingapi", "handleapi", "processthreadsapi", "winbase", "winnt"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # WASAPI exclusive output stream (shared/ASIO output uses cpal).

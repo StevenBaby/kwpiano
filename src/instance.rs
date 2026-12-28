@@ -10,12 +10,14 @@ mod imp {
     use winapi::shared::windef::HWND;
     use winapi::um::errhandlingapi::GetLastError;
     use winapi::um::handleapi::CloseHandle;
-    use winapi::um::processthreadsapi::GetCurrentProcessId;
+    use winapi::um::processthreadsapi::{GetCurrentProcessId, OpenProcess};
     use winapi::um::synchapi::CreateMutexW;
+    use winapi::um::winbase::QueryFullProcessImageNameW;
     use winapi::um::winuser::{
         EnumWindows, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
         GetWindowThreadProcessId, PostMessageW, WS_CAPTION,
     };
+    use winapi::um::winnt::PROCESS_QUERY_LIMITED_INFORMATION;
 
     const ERROR_ALREADY_EXISTS: u32 = 183;
     const GWL_STYLE: i32 = -16;
@@ -30,7 +32,37 @@ mod imp {
 
     struct Find {
         pid: u32,
+        /// Lowercase full path of *this* executable.
+        exe: String,
         found: Option<(isize, u32)>,
+    }
+
+    /// Full image path of another process (lowercase). `None` when the
+    /// process cannot be queried (protected / exited).
+    unsafe fn process_image_path(pid: u32) -> Option<String> {
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = vec![0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = unsafe { QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len) };
+        unsafe {
+            CloseHandle(h);
+        }
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        buf.truncate(len as usize);
+        Some(String::from_utf16_lossy(&buf).to_ascii_lowercase())
+    }
+
+    /// True when `pid` runs this very executable (another kwpiano instance).
+    fn is_our_process(pid: u32, this_exe: &str) -> bool {
+        if this_exe.is_empty() {
+            return false;
+        }
+        unsafe { process_image_path(pid) }.is_some_and(|other| other == this_exe)
     }
 
     unsafe extern "system" fn enum_proc(hwnd: HWND, lp: isize) -> i32 {
@@ -57,7 +89,16 @@ mod imp {
             return 1;
         }
         let title = String::from_utf16_lossy(&buf[..n as usize]);
-        if title == "kwpiano" {
+        // Main window title: "kwpiano" (v0.2.0) or "kwpiano vX.Y.Z [...]"
+        // (v0.2.1+); the settings/export windows have their own titles.
+        if !title.starts_with("kwpiano") {
+            return 1;
+        }
+        // An arbitrary window whose title happens to be "kwpiano" (a file
+        // manager folder, a browser tab, a console title, …) must NOT be
+        // taken for our running instance: also check that the window's
+        // process is this very executable.
+        if is_our_process(pid, &ctx.exe) {
             ctx.found = Some((hwnd as isize, pid));
             return 0;
         }
@@ -65,8 +106,12 @@ mod imp {
     }
 
     fn activate_existing() -> Option<u32> {
+        let this_exe = std::env::current_exe()
+            .map(|p| p.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
         let mut find = Find {
             pid: unsafe { GetCurrentProcessId() },
+            exe: this_exe,
             found: None,
         };
         unsafe {
