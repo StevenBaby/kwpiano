@@ -569,18 +569,29 @@ impl kwp {
         }
         let inst = self.shared.vst.instance();
         let has_vst = inst.is_some();
+        let fresh_protected = self.vst_fresh_protected;
+        let active_favorite = self.vst_active_favorite.clone();
         let spawned = std::thread::Builder::new()
             .name("kwpiano-exit-save".to_string())
             .spawn(move || {
                 let t = Instant::now();
                 if let Some(inst) = inst {
-                    match inst.save_state_to_disk() {
-                        Ok(n) if n > 0 => crate::log::log(format!(
-                            "vst: saved state for {} ({n} bytes, background exit)",
+                    if fresh_protected {
+                        crate::log::log(format!(
+                            "vst: skipped state save for {} (fresh load preserves existing saved state, background exit)",
                             inst.name()
-                        )),
-                        Ok(_) => {}
-                        Err(e) => crate::log::log(format!("vst: save state on exit failed: {e}")),
+                        ));
+                    } else {
+                        match inst.save_state_to_slot(active_favorite.as_deref()) {
+                            Ok(n) if n > 0 => crate::log::log(format!(
+                                "vst: saved state for {} ({n} bytes, background exit)",
+                                inst.name()
+                            )),
+                            Ok(_) => {}
+                            Err(e) => {
+                                crate::log::log(format!("vst: save state on exit failed: {e}"))
+                            }
+                        }
                     }
                 }
                 crate::log::log(format!(
@@ -603,8 +614,10 @@ impl kwp {
                     "shutdown: could not spawn background cleanup thread: {e}"
                 ));
                 // Fall back to synchronous save so state is not lost.
-                if let Some(inst) = self.shared.vst.instance() {
-                    let _ = inst.save_state_to_disk();
+                if let Some(inst) = self.shared.vst.instance()
+                    && !self.vst_fresh_protected
+                {
+                    let _ = inst.save_state_to_slot(self.vst_active_favorite.as_deref());
                 }
             }
         }
@@ -633,9 +646,12 @@ impl Drop for kwp {
         if self.window_last_normal.is_some() {
             self.flush_window_state();
         }
-        // Remember the VST instrument's current parameters for the next run.
-        if let Some(inst) = self.shared.vst.instance() {
-            match inst.save_state_to_disk() {
+        // Remember the VST instrument's current parameters for the next run,
+        // unless it is an unmodified fresh load (preserve the saved state).
+        if let Some(inst) = self.shared.vst.instance()
+            && !self.vst_fresh_protected
+        {
+            match inst.save_state_to_slot(self.vst_active_favorite.as_deref()) {
                 Ok(n) if n > 0 => crate::log::log(format!(
                     "vst: saved state for {} ({n} bytes, app exit)",
                     inst.name()

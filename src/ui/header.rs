@@ -156,6 +156,8 @@ impl kwp {
                 let mut open_nocturne_settings = false;
                 let mut pick_gs = false;
                 let mut pick_vst = false;
+                let mut pick_vst_favorite: Option<(PathBuf, String)> = None;
+                let mut pick_vst_recent: Option<(PathBuf, Option<String>)> = None;
                 let mut open_vst = false;
                 let mut toggle_editor = false;
                 let vst_has_instance = self.shared.vst.has_instance();
@@ -294,6 +296,65 @@ impl kwp {
                                 pick_vst = true;
                             }
                         }
+                        ui.menu_button(self.lang.pick("收藏", "Favorites"), |ui| {
+                            if self.vst_favorites.is_empty() {
+                                ui.add_enabled(
+                                    false,
+                                    egui::Button::new(
+                                        self.lang.pick("暂无收藏", "No favorites"),
+                                    ),
+                                );
+                            } else {
+                                for f in &self.vst_favorites {
+                                    let base = self.vst_plugin_name_for_path(&f.path);
+                                    let label = match f
+                                        .name
+                                        .as_deref()
+                                        .filter(|n| !n.trim().is_empty())
+                                    {
+                                        Some(n) => format!("{base} ({n})"),
+                                        None => base,
+                                    };
+                                    let active = self.source_vst
+                                        && self.vst_active_favorite.as_deref()
+                                            == Some(f.id.as_str())
+                                        && self.vst_path.as_ref().is_some_and(|p| {
+                                            crate::vst::path_key(p)
+                                                == crate::vst::path_key(&f.path)
+                                        });
+                                    if ui.selectable_label(active, label).clicked() {
+                                        pick_vst_favorite =
+                                            Some((f.path.clone(), f.id.clone()));
+                                    }
+                                }
+                            }
+                        });
+                        ui.menu_button(self.lang.pick("最近", "Recent"), |ui| {
+                            if self.vst_recent.is_empty() {
+                                ui.add_enabled(
+                                    false,
+                                    egui::Button::new(
+                                        self.lang.pick("暂无最近记录", "No recent items"),
+                                    ),
+                                );
+                            } else {
+                                for r in &self.vst_recent {
+                                    let base = self.vst_plugin_name_for_path(&r.path);
+                                    let state = r
+                                        .favorite_id
+                                        .as_deref()
+                                        .and_then(|id| self.vst_favorite_name(id));
+                                    let label = match state {
+                                        Some(n) => format!("{base} ({n})"),
+                                        None => base,
+                                    };
+                                    if ui.selectable_label(false, label).clicked() {
+                                        pick_vst_recent =
+                                            Some((r.path.clone(), r.favorite_id.clone()));
+                                    }
+                                }
+                            }
+                        });
                         if vst_has_instance {
                             let label = if vst_editor_close {
                                 self.lang.pick("关闭编辑器", "Close Editor")
@@ -353,6 +414,18 @@ impl kwp {
                 }
                 if pick_vst {
                     self.activate_vst(ui.ctx());
+                }
+                if let Some((path, id)) = pick_vst_favorite {
+                    self.load_vst_favorite(&path, &id, true);
+                    egui::Popup::close_all(ui.ctx());
+                }
+                if let Some((path, fid)) = pick_vst_recent {
+                    if let Some(id) = fid {
+                        self.load_vst_favorite(&path, &id, true);
+                    } else {
+                        self.load_vst_path(&path, true);
+                    }
+                    egui::Popup::close_all(ui.ctx());
                 }
                 if open_vst {
                     self.open_vst_manager_window(ui.ctx());

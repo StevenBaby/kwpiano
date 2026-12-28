@@ -12,7 +12,12 @@ pub struct VstInstance {
 }
 
 impl VstInstance {
-    pub fn load(path: &Path, sample_rate: u32) -> Result<Arc<Self>, String> {
+    pub fn load(
+        path: &Path,
+        sample_rate: u32,
+        restore_state: bool,
+        state_override: Option<&[u8]>,
+    ) -> Result<Arc<Self>, String> {
         let sr = sample_rate.max(8_000) as f64;
         let mut host = Vst3Host::builder()
             .sample_rate(sr)
@@ -29,21 +34,40 @@ impl VstInstance {
                     .to_string(),
             );
         }
-        let key = vst3_state_key(&info, path);
-        match load_state_blob(&key, path) {
-            Ok(Some(blob)) => match plugin.load_state(&blob) {
+        if let Some(blob) = state_override {
+            match plugin.load_state(blob) {
                 Ok(()) => crate::log::log(format!(
-                    "vst: restored state for {} ({} bytes)",
+                    "vst: restored override state for {} ({} bytes)",
                     info.name,
                     blob.len()
                 )),
                 Err(e) => crate::log::log(format!(
-                    "vst: failed to restore state for {}: {e}",
+                    "vst: failed to apply override state for {}: {e}",
                     info.name
                 )),
-            },
-            Ok(None) => {}
-            Err(e) => crate::log::log(format!("vst: state restore skipped: {e}")),
+            }
+        } else if restore_state {
+            let key = vst3_state_key(&info, path);
+            match load_state_blob(&key, path) {
+                Ok(Some(blob)) => match plugin.load_state(&blob) {
+                    Ok(()) => crate::log::log(format!(
+                        "vst: restored state for {} ({} bytes)",
+                        info.name,
+                        blob.len()
+                    )),
+                    Err(e) => crate::log::log(format!(
+                        "vst: failed to restore state for {}: {e}",
+                        info.name
+                    )),
+                },
+                Ok(None) => {}
+                Err(e) => crate::log::log(format!("vst: state restore skipped: {e}")),
+            }
+        } else {
+            crate::log::log(format!(
+                "vst: fresh load for {} (saved state not restored)",
+                info.name
+            ));
         }
         let control = plugin.control_link();
         plugin
@@ -82,18 +106,6 @@ impl VstInstance {
         } else {
             false
         }
-    }
-
-    pub fn save_state_to_disk(&self) -> Result<usize, String> {
-        let blob = {
-            let plugin = self
-                .plugin
-                .lock()
-                .map_err(|_| "plugin lock poisoned".to_string())?;
-            plugin.save_state().map_err(|e| e.to_string())?
-        };
-        let key = vst3_state_key(&self.info, &self.path);
-        save_state_blob(&key, &self.path, &blob)
     }
 
     pub(super) fn state_blob(&self) -> Result<Vec<u8>, String> {

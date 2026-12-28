@@ -57,6 +57,33 @@ pub struct PlayGroupConfig {
     pub channels: Vec<PlayChannelConfig>,
 }
 
+/// One persisted favourite VST state entry. Legacy configs stored plain paths;
+/// both forms deserialize transparently via `#[serde(untagged)]`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum VstFavoriteConfig {
+    Legacy(String),
+    Entry {
+        id: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+}
+
+/// One persisted Recent VST entry; optional `favorite_id` links it to an
+/// independent favourite state slot. Legacy configs stored plain paths.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum VstRecentConfig {
+    Legacy(String),
+    Entry {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        favorite_id: Option<String>,
+    },
+}
+
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Config {
     /// kwpiano version that last wrote this config file (for upgrades / diagnostics).
@@ -132,6 +159,12 @@ pub struct Config {
     /// Selected VST3 plug-in bundle/file path (used when `sound_source` is "vst").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vst_plugin: Option<String>,
+    /// Last active tab in the VST manager window: "instruments" / "effects" / "settings".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vst_tab: Option<String>,
+    /// Last grouping tab in the VST manager list: "flat" / "folder" / "vendor" / "type" / "recent" / "favorites".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vst_group: Option<String>,
     /// Extra folders scanned for VST3/VST2 plug-ins in addition to the standard folders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vst_scan_paths: Option<Vec<String>>,
@@ -141,6 +174,18 @@ pub struct Config {
     /// Saved VST editor window outer sizes in logical pixels, keyed by path_key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vst_editor_sizes: Option<std::collections::BTreeMap<String, [f32; 2]>>,
+    /// Recently loaded VST entries, most recent first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vst_recent: Option<Vec<VstRecentConfig>>,
+    /// Favourited VST state entries (a plug-in may have several independent states).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vst_favorites: Option<Vec<VstFavoriteConfig>>,
+    /// Legacy custom state names keyed by path_key (migrated into `vst_favorites`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vst_favorite_names: Option<std::collections::BTreeMap<String, String>>,
+    /// Favourite state slot id of the currently loaded plug-in (for save routing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vst_active_favorite: Option<String>,
     /// OpenGL GPU preference: "auto" (default, fast startup) or "discrete"
     /// (force the high-performance GPU; fixes Intel iGPU OpenGL flicker).
     #[serde(default, skip_serializing_if = "Option::is_none")]

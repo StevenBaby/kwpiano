@@ -1,5 +1,25 @@
 use super::*;
 
+struct VstListRow<'a> {
+    entry: &'a VstEntry,
+    favorite_id: Option<String>,
+    display_name: String,
+}
+
+enum VstLoadPick {
+    Fresh(PathBuf),
+    Base(PathBuf),
+    Favorite(PathBuf, String),
+}
+
+fn vst_plain_row(e: &VstEntry) -> VstListRow<'_> {
+    VstListRow {
+        entry: e,
+        favorite_id: None,
+        display_name: e.name.clone(),
+    }
+}
+
 fn vst_badge_width(ui: &egui::Ui) -> f32 {
     ui.painter()
         .layout_no_wrap(
@@ -34,25 +54,53 @@ fn vst_list_row(
     ui: &mut egui::Ui,
     pal: Palette,
     e: &VstEntry,
+    display_name: &str,
     selected: bool,
     indent: f32,
     badge_w: f32,
     enabled: bool,
+    favorite: bool,
+    favorite_id: Option<&str>,
+    special_group: Option<VstGroup>,
     lang: UiLang,
     collapse_all: &mut bool,
     expand_all: &mut bool,
+    toggle_favorite: &mut Option<(PathBuf, Option<String>)>,
+    special_remove: &mut Option<(PathBuf, Option<String>)>,
+    special_clear: &mut bool,
+    special_rename: &mut Option<String>,
+    special_copy: &mut Option<String>,
+    fav_drag_active: bool,
+    fav_dragging: bool,
+    fav_drag_start: &mut Option<String>,
+    fav_row_rects: &mut Vec<(String, egui::Rect)>,
 ) -> bool {
     let row_h = 28.0;
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), row_h));
-    let row_id = ui.make_persistent_id(("vst-entry", e.path.clone()));
+    let row_id =
+        ui.make_persistent_id(("vst-entry", e.path.clone(), favorite_id.map(str::to_string)));
     // Disabled (effect) rows still sense clicks so the right-click context
     // menu works on them; left-click loading is gated by `enabled`.
-    let resp = ui.interact(rect, row_id, Sense::click());
-    let resp = if enabled {
+    let is_fav_row = special_group == Some(VstGroup::Favorites) && favorite_id.is_some();
+    let sense = if is_fav_row {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
+    };
+    let resp = ui.interact(rect, row_id, sense);
+    let resp = if is_fav_row {
+        resp.on_hover_cursor(egui::CursorIcon::Grab)
+    } else if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         resp
     };
+    if is_fav_row && let Some(fid) = favorite_id {
+        fav_row_rects.push((fid.to_string(), rect));
+        if resp.drag_started() {
+            *fav_drag_start = Some(fid.to_string());
+        }
+    }
     let hovered = resp.hovered();
     let bg = if selected {
         rgba(pal.accent, 36)
@@ -68,6 +116,31 @@ fn vst_list_row(
         let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
         ui.painter().rect_filled(bar, cr(1.5), pal.accent);
     }
+    if fav_dragging {
+        ui.painter().rect_stroke(
+            rect.shrink(0.5),
+            cr(4.0),
+            Stroke::new(1.5, pal.accent),
+            StrokeKind::Inside,
+        );
+    } else if fav_drag_active
+        && is_fav_row
+        && let Some(pos) = ui.ctx().input(|i| i.pointer.hover_pos())
+        && rect.contains(pos)
+    {
+        let y = if pos.y >= rect.center().y {
+            rect.bottom() - 1.0
+        } else {
+            rect.top() + 1.0
+        };
+        ui.painter().line_segment(
+            [
+                egui::pos2(rect.left() + 3.0, y),
+                egui::pos2(rect.right() - 3.0, y),
+            ],
+            Stroke::new(2.0, pal.accent),
+        );
+    }
     let badge_color = match e.format.badge() {
         "VST3" => pal.blue,
         "VST2" => pal.green,
@@ -75,7 +148,7 @@ fn vst_list_row(
     };
     let mut inner = rect;
     inner.min.x += 10.0 + indent;
-    inner.max.x -= 10.0;
+    inner.max.x -= if enabled { 30.0 } else { 10.0 };
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(inner)
@@ -112,7 +185,7 @@ fn vst_list_row(
             ui.add_space(4.0);
             ui.add(
                 egui::Label::new(
-                    egui::RichText::new(e.name.clone())
+                    egui::RichText::new(display_name.to_string())
                         .size(13.0)
                         .color(if enabled { pal.text } else { pal.dim }),
                 )
@@ -121,9 +194,87 @@ fn vst_list_row(
             );
         },
     );
-    let resp = resp.on_hover_text(e.path.display().to_string());
-    vst_list_context_menu(&resp, lang, collapse_all, expand_all);
-    enabled && resp.clicked()
+    let mut star_clicked = false;
+    if enabled {
+        let star_center = egui::pos2(rect.right() - 15.0, rect.center().y);
+        let star_rect = egui::Rect::from_center_size(star_center, egui::vec2(22.0, 22.0));
+        let star_resp = ui
+            .interact(
+                star_rect,
+                ui.make_persistent_id(("vst-fav", &e.path, favorite_id.map(str::to_string))),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(lang.pick("收藏 / 取消收藏", "Favourite / Unfavourite"));
+        let star_color = if favorite {
+            pal.accent
+        } else if star_resp.hovered() {
+            pal.text
+        } else {
+            rgba(pal.dim, 170)
+        };
+        ui.painter_at(star_rect).text(
+            star_center,
+            egui::Align2::CENTER_CENTER,
+            if favorite { "★" } else { "☆" },
+            FontId::proportional(13.0),
+            star_color,
+        );
+        if star_resp.clicked() {
+            *toggle_favorite = Some((e.path.clone(), favorite_id.map(str::to_string)));
+            star_clicked = true;
+        }
+    }
+    let tip = if display_name != e.name {
+        format!("{}\n{}", display_name, e.path.display())
+    } else {
+        e.path.display().to_string()
+    };
+    let resp = resp.on_hover_text(tip);
+    if let Some(group) = special_group {
+        let resp = resp.context_menu(|ui| {
+            let (remove_label, clear_label) = match group {
+                VstGroup::Recent => (
+                    lang.pick("从最近移除", "Remove from Recent"),
+                    lang.pick("清空最近列表", "Clear Recent"),
+                ),
+                _ => (
+                    lang.pick("从收藏移除", "Remove from Favorites"),
+                    lang.pick("清空收藏", "Clear Favorites"),
+                ),
+            };
+            if group == VstGroup::Favorites
+                && let Some(fid) = favorite_id
+            {
+                if ui
+                    .button(lang.pick("重命名状态…", "Rename state…"))
+                    .clicked()
+                {
+                    *special_rename = Some(fid.to_string());
+                    ui.close();
+                }
+                if ui
+                    .button(lang.pick("复制收藏", "Duplicate Favorite"))
+                    .clicked()
+                {
+                    *special_copy = Some(fid.to_string());
+                    ui.close();
+                }
+            }
+            if ui.button(remove_label).clicked() {
+                *special_remove = Some((e.path.clone(), favorite_id.map(str::to_string)));
+                ui.close();
+            }
+            if ui.button(clear_label).clicked() {
+                *special_clear = true;
+                ui.close();
+            }
+        });
+        let _ = resp;
+    } else {
+        vst_list_context_menu(&resp, lang, collapse_all, expand_all);
+    }
+    enabled && resp.clicked() && !star_clicked
 }
 
 fn vst_group_header(
@@ -277,7 +428,14 @@ impl kwp {
                     let mut do_browse = false;
                     let mut do_add_folder = false;
                     let mut remove_dir: Option<PathBuf> = None;
-                    let mut pick: Option<PathBuf> = None;
+                    let mut pick: Option<VstLoadPick> = None;
+                    let mut toggle_favorite: Option<(PathBuf, Option<String>)> = None;
+                    let mut special_remove: Option<(PathBuf, Option<String>)> = None;
+                    let mut special_clear = false;
+                    let mut special_rename: Option<String> = None;
+                    let mut special_copy: Option<String> = None;
+                    let mut fav_drag_start: Option<String> = None;
+                    let mut fav_row_rects: Vec<(String, egui::Rect)> = Vec::new();
                     let mut ctx_collapse_all = false;
                     let mut ctx_expand_all = false;
 
@@ -323,6 +481,22 @@ impl kwp {
                             }
                             if resp.clicked() && !active {
                                 self.vst_tab = tab;
+                                if tab == VstTab::Effects
+                                    && matches!(
+                                        self.vst_group,
+                                        VstGroup::Recent | VstGroup::Favorites
+                                    )
+                                {
+                                    self.vst_group = VstGroup::Flat;
+                                    let gk = self.vst_group.key();
+                                    crate::config::update(|c| {
+                                        c.vst_group = Some(gk.to_string());
+                                    });
+                                }
+                                let tk = self.vst_tab.key();
+                                crate::config::update(|c| {
+                                    c.vst_tab = Some(tk.to_string());
+                                });
                             }
                         }
                     });
@@ -530,7 +704,14 @@ impl kwp {
                                     } else {
                                         e.kind != VstKind::Effect
                                     }) && (needle.is_empty()
-                                        || e.name.to_lowercase().contains(&needle))
+                                        || e.name.to_lowercase().contains(&needle)
+                                        || self.vst_favorites.iter().any(|f| {
+                                            crate::vst::path_key(&f.path)
+                                                == crate::vst::path_key(&e.path)
+                                                && f.name.as_deref().is_some_and(|n| {
+                                                    n.to_lowercase().contains(&needle)
+                                                })
+                                        }))
                                 })
                                 .collect();
                             let mut new_group: Option<VstGroup> = None;
@@ -557,12 +738,27 @@ impl kwp {
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         let font = egui::FontId::proportional(11.5);
-                                        for (g, zh, en) in [
-                                            (VstGroup::Type, "类型", "Type"),
-                                            (VstGroup::Vendor, "厂商", "Vendor"),
-                                            (VstGroup::Folder, "文件夹", "Folder"),
-                                            (VstGroup::Flat, "平铺", "Flat"),
-                                        ] {
+                                        // Layout is right-to-left, so entries
+                                        // render left-to-right in reverse:
+                                        // Favorites · Recent · Flat · Folder · Vendor · Type.
+                                        let group_tabs: &[(VstGroup, &str, &str)] = if effects_tab {
+                                            &[
+                                                (VstGroup::Type, "类型", "Type"),
+                                                (VstGroup::Vendor, "厂商", "Vendor"),
+                                                (VstGroup::Folder, "文件夹", "Folder"),
+                                                (VstGroup::Flat, "平铺", "Flat"),
+                                            ]
+                                        } else {
+                                            &[
+                                                (VstGroup::Type, "类型", "Type"),
+                                                (VstGroup::Vendor, "厂商", "Vendor"),
+                                                (VstGroup::Folder, "文件夹", "Folder"),
+                                                (VstGroup::Flat, "平铺", "Flat"),
+                                                (VstGroup::Recent, "最近", "Recent"),
+                                                (VstGroup::Favorites, "收藏", "Favorites"),
+                                            ]
+                                        };
+                                        for &(g, zh, en) in group_tabs {
                                             let label = self.lang.pick(zh, en);
                                             let active = self.vst_group == g;
                                             let galley = ui.painter().layout_no_wrap(
@@ -615,19 +811,97 @@ impl kwp {
                             });
                             if let Some(g) = new_group {
                                 self.vst_group = g;
+                                let gk = g.key();
+                                crate::config::update(|c| {
+                                    c.vst_group = Some(gk.to_string());
+                                });
                             }
                             ui.add_space(2.0);
                             let badge_w = vst_badge_width(ui);
-                            let mut groups: Vec<(Option<String>, String, Vec<&VstEntry>)> =
-                                Vec::new();
+                            let mut groups: Vec<(
+                                Option<String>,
+                                String,
+                                Vec<VstListRow>,
+                            )> = Vec::new();
                             match self.vst_group {
                                 VstGroup::Flat => {
-                                    groups.push((None, String::new(), visible.clone()));
+                                    let rows: Vec<VstListRow> =
+                                        visible.iter().map(|e| vst_plain_row(e)).collect();
+                                    groups.push((None, String::new(), rows));
+                                }
+                                VstGroup::Recent | VstGroup::Favorites => {
+                                    let mut by_key: std::collections::HashMap<
+                                        String,
+                                        &VstEntry,
+                                    > = std::collections::HashMap::new();
+                                    for e in &visible {
+                                        by_key.insert(crate::vst::path_key(&e.path), *e);
+                                    }
+                                    let mut listed: Vec<VstListRow> = Vec::new();
+                                    if self.vst_group == VstGroup::Recent {
+                                        for r in &self.vst_recent {
+                                            let Some(e) = by_key
+                                                .get(&crate::vst::path_key(&r.path))
+                                                .copied()
+                                            else {
+                                                continue;
+                                            };
+                                            let fav_id = r.favorite_id.clone().filter(|id| {
+                                                self.vst_favorites.iter().any(|f| &f.id == id)
+                                            });
+                                            let fav_name =
+                                                fav_id.as_deref().and_then(|id| self.vst_favorite_name(id));
+                                            let display_name = match fav_name {
+                                                Some(n) => format!("{} ({})", e.name, n),
+                                                None => e.name.clone(),
+                                            };
+                                            if !needle.is_empty()
+                                                && !display_name.to_lowercase().contains(&needle)
+                                                && !e.name.to_lowercase().contains(&needle)
+                                            {
+                                                continue;
+                                            }
+                                            listed.push(VstListRow {
+                                                entry: e,
+                                                favorite_id: fav_id,
+                                                display_name,
+                                            });
+                                        }
+                                    } else {
+                                        for f in &self.vst_favorites {
+                                            let Some(e) = by_key
+                                                .get(&crate::vst::path_key(&f.path))
+                                                .copied()
+                                            else {
+                                                continue;
+                                            };
+                                            let display_name = match f
+                                                .name
+                                                .as_deref()
+                                                .filter(|n| !n.trim().is_empty())
+                                            {
+                                                Some(n) => format!("{} ({})", e.name, n),
+                                                None => e.name.clone(),
+                                            };
+                                            if !needle.is_empty()
+                                                && !display_name.to_lowercase().contains(&needle)
+                                                && !e.name.to_lowercase().contains(&needle)
+                                            {
+                                                continue;
+                                            }
+                                            listed.push(VstListRow {
+                                                entry: e,
+                                                favorite_id: Some(f.id.clone()),
+                                                display_name,
+                                            });
+                                        }
+                                    }
+                                    groups.push((None, String::new(), listed));
                                 }
                                 VstGroup::Folder => {
                                     let mut map: std::collections::BTreeMap<
                                         String,
-                                        (String, Vec<&VstEntry>),
+                                        (String, Vec<VstListRow>),
                                     > = std::collections::BTreeMap::new();
                                     for e in &visible {
                                         let parent = e.path.parent();
@@ -644,7 +918,7 @@ impl kwp {
                                         map.entry(key)
                                             .or_insert_with(|| (label, Vec::new()))
                                             .1
-                                            .push(*e);
+                                            .push(vst_plain_row(e));
                                     }
                                     for (k, (label, entries)) in map {
                                         groups.push((Some(k), label, entries));
@@ -653,7 +927,7 @@ impl kwp {
                                 VstGroup::Vendor => {
                                     let mut map: std::collections::BTreeMap<
                                         String,
-                                        (String, Vec<&VstEntry>),
+                                        (String, Vec<VstListRow>),
                                     > = std::collections::BTreeMap::new();
                                     for e in &visible {
                                         let vendor = e.vendor.trim();
@@ -670,7 +944,7 @@ impl kwp {
                                         map.entry(key)
                                             .or_insert_with(|| (label, Vec::new()))
                                             .1
-                                            .push(*e);
+                                            .push(vst_plain_row(e));
                                     }
                                     for (k, (label, entries)) in map {
                                         groups.push((Some(k), label, entries));
@@ -679,7 +953,7 @@ impl kwp {
                                 VstGroup::Type => {
                                     let mut map: std::collections::BTreeMap<
                                         String,
-                                        (String, Vec<&VstEntry>),
+                                        (String, Vec<VstListRow>),
                                     > = std::collections::BTreeMap::new();
                                     for e in &visible {
                                         let order = match e.format {
@@ -692,7 +966,7 @@ impl kwp {
                                         map.entry(key)
                                             .or_insert_with(|| (badge.to_string(), Vec::new()))
                                             .1
-                                            .push(*e);
+                                            .push(vst_plain_row(e));
                                     }
                                     for (k, (label, entries)) in map {
                                         groups.push((Some(k), label, entries));
@@ -717,7 +991,7 @@ impl kwp {
                                         });
                                         let collapsed = collapse_key
                                             .as_ref()
-                                            .is_some_and(|k| self.vst_collapsed.contains(k));
+                                            .is_some_and(|k| !self.vst_expanded.contains(k));
                                         if let Some(k) = &collapse_key {
                                             if vst_group_header(
                                                 ui,
@@ -737,25 +1011,72 @@ impl kwp {
                                             }
                                         }
                                         let indent = if group_key.is_some() { 14.0 } else { 0.0 };
-                                        for e in entries {
+                                        for row in entries {
+                                            let e = row.entry;
+                                            let favorite = self.vst_is_favorite(&e.path);
+                                            let special_group = if matches!(
+                                                self.vst_group,
+                                                VstGroup::Recent | VstGroup::Favorites
+                                            ) {
+                                                Some(self.vst_group)
+                                            } else {
+                                                None
+                                            };
                                             if vst_list_row(
                                                 ui,
                                                 pal,
                                                 e,
+                                                &row.display_name,
                                                 list_enabled
-                                                    && loaded_path.as_ref() == Some(&e.path),
+                                                    && loaded_path.as_ref() == Some(&e.path)
+                                                    && (self.vst_active_favorite.is_none()
+                                                        || row.favorite_id.as_deref()
+                                                            == self
+                                                                .vst_active_favorite
+                                                                .as_deref()),
                                                 indent,
                                                 badge_w,
                                                 list_enabled,
+                                                favorite,
+                                                row.favorite_id.as_deref(),
+                                                special_group,
                                                 self.lang,
                                                 &mut ctx_collapse_all,
                                                 &mut ctx_expand_all,
+                                                &mut toggle_favorite,
+                                                &mut special_remove,
+                                                &mut special_clear,
+                                                &mut special_rename,
+                                                &mut special_copy,
+                                                self.vst_fav_drag.is_some(),
+                                                row.favorite_id.is_some()
+                                                    && self.vst_fav_drag.as_deref()
+                                                        == row.favorite_id.as_deref(),
+                                                &mut fav_drag_start,
+                                                &mut fav_row_rects,
                                             ) {
-                                                pick = Some(e.path.clone());
+                                                pick = Some(match self.vst_group {
+                                                    VstGroup::Recent | VstGroup::Favorites => {
+                                                        if let Some(id) =
+                                                            row.favorite_id.clone()
+                                                        {
+                                                            VstLoadPick::Favorite(
+                                                                e.path.clone(),
+                                                                id,
+                                                            )
+                                                        } else {
+                                                            VstLoadPick::Base(e.path.clone())
+                                                        }
+                                                    }
+                                                    _ => VstLoadPick::Fresh(e.path.clone()),
+                                                });
                                             }
                                         }
                                     }
-                                    if visible.is_empty() {
+                                    if groups
+                                        .iter()
+                                        .all(|(_, _, entries)| entries.is_empty())
+                                    {
                                         let msg = if scanning {
                                             self.lang.pick("正在扫描…", "Scanning…")
                                         } else if list_total == 0 {
@@ -773,6 +1094,20 @@ impl kwp {
                                         } else if effects_tab {
                                             self.lang
                                                 .pick("没有匹配的效果器插件", "No matching effects")
+                                        } else if needle.is_empty()
+                                            && self.vst_group == VstGroup::Recent
+                                        {
+                                            self.lang.pick(
+                                                "还没有最近加载过的乐器",
+                                                "No recently loaded instruments yet",
+                                            )
+                                        } else if needle.is_empty()
+                                            && self.vst_group == VstGroup::Favorites
+                                        {
+                                            self.lang.pick(
+                                                "还没有收藏的乐器，点击列表右侧 ☆ 收藏",
+                                                "No favorite instruments yet — click ☆ on a row to add one",
+                                            )
                                         } else {
                                             self.lang
                                                 .pick("没有匹配的乐器插件", "No matching instruments")
@@ -783,21 +1118,21 @@ impl kwp {
                                     }
                                 });
                             if let Some(k) = toggle_group {
-                                if !self.vst_collapsed.remove(&k) {
-                                    self.vst_collapsed.insert(k);
+                                if !self.vst_expanded.remove(&k) {
+                                    self.vst_expanded.insert(k);
                                 }
                                 ui.ctx().request_repaint();
                             }
                             if ctx_collapse_all {
+                                self.vst_expanded.clear();
+                                ui.ctx().request_repaint();
+                            } else if ctx_expand_all {
                                 for (group_key, _, _) in &groups {
                                     if let Some(k) = group_key {
-                                        self.vst_collapsed
+                                        self.vst_expanded
                                             .insert(format!("{:?}|{}", self.vst_group, k));
                                     }
                                 }
-                                ui.ctx().request_repaint();
-                            } else if ctx_expand_all {
-                                self.vst_collapsed.clear();
                                 ui.ctx().request_repaint();
                             }
                         }
@@ -967,11 +1302,101 @@ impl kwp {
                     }
                     if do_browse {
                         if let Some(path) = self.browse_vst_dialog() {
-                            pick = Some(path);
+                            pick = Some(VstLoadPick::Fresh(path));
                         }
                     }
-                    if let Some(path) = pick {
-                        self.load_vst_path(&path, true);
+                    if let Some((path, fav_id)) = toggle_favorite {
+                        self.toggle_vst_favorite(&path, fav_id.as_deref());
+                    }
+                    let had_special_action =
+                        special_remove.is_some() || special_clear || special_copy.is_some();
+                    if let Some((path, fav_id)) = special_remove {
+                        match self.vst_group {
+                            VstGroup::Recent => {
+                                self.remove_vst_recent(&path, fav_id.as_deref());
+                            }
+                            VstGroup::Favorites => {
+                                if let Some(id) = fav_id {
+                                    self.remove_vst_favorite_by_id(&id);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if special_clear {
+                        match self.vst_group {
+                            VstGroup::Recent => self.clear_vst_recent(),
+                            VstGroup::Favorites => self.clear_vst_favorites(),
+                            _ => {}
+                        }
+                    }
+                    if let Some(id) = special_copy {
+                        let word = self.lang.pick("副本", "copy").to_string();
+                        self.copy_vst_favorite(&id, &word);
+                    }
+                    if had_special_action {
+                        ui.ctx().request_repaint();
+                    }
+                    if let Some(id) = special_rename {
+                        if let Some(fav) = self.vst_favorites.iter().find(|f| f.id == id).cloned()
+                        {
+                            let plugin_name = self
+                                .vst_plugins
+                                .iter()
+                                .find(|e| {
+                                    crate::vst::path_key(&e.path)
+                                        == crate::vst::path_key(&fav.path)
+                                })
+                                .map(|e| e.name.clone())
+                                .unwrap_or_else(|| {
+                                    fav.path
+                                        .file_stem()
+                                        .map(|s| s.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| fav.path.display().to_string())
+                                });
+                            self.vst_rename_input = fav.name.unwrap_or(plugin_name);
+                            self.vst_rename_target = Some(id);
+                        }
+                    }
+                    if let Some(id) = fav_drag_start {
+                        self.vst_fav_drag = Some(id);
+                        ui.ctx().request_repaint();
+                    }
+                    if let Some(drag_id) = self.vst_fav_drag.clone() {
+                        let (pos, released) = ui.ctx().input(|i| {
+                            (i.pointer.hover_pos(), i.pointer.any_released())
+                        });
+                        if released {
+                            if let Some(pos) = pos {
+                                let mut target: Option<(String, bool)> = None;
+                                for (fid, rect) in &fav_row_rects {
+                                    if rect.contains(pos) {
+                                        target = Some((fid.clone(), pos.y >= rect.center().y));
+                                        break;
+                                    }
+                                }
+                                if let Some((tid, after)) = target {
+                                    self.move_vst_favorite(&drag_id, &tid, after);
+                                }
+                            }
+                            self.vst_fav_drag = None;
+                            ui.ctx().request_repaint();
+                        } else {
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                    if let Some(pick) = pick {
+                        match pick {
+                            VstLoadPick::Fresh(path) => {
+                                self.load_vst_path_fresh(&path, true);
+                            }
+                            VstLoadPick::Base(path) => {
+                                self.load_vst_path(&path, true);
+                            }
+                            VstLoadPick::Favorite(path, id) => {
+                                self.load_vst_favorite(&path, &id, true);
+                            }
+                        }
                     }
                 });
             if self.vst_confirm_reset {
@@ -1030,6 +1455,102 @@ impl kwp {
                 if confirm {
                     self.vst_confirm_reset = false;
                     self.reset_vst_configuration();
+                }
+            }
+            if let Some(fav_id) = self.vst_rename_target.clone() {
+                let Some(fav_path) = self
+                    .vst_favorites
+                    .iter()
+                    .find(|f| f.id == fav_id)
+                    .map(|f| f.path.clone())
+                else {
+                    self.vst_rename_target = None;
+                    return;
+                };
+                let lang = self.lang;
+                let pal = self.pal;
+                let plugin_name = self
+                    .vst_plugins
+                    .iter()
+                    .find(|e| {
+                        crate::vst::path_key(&e.path) == crate::vst::path_key(&fav_path)
+                    })
+                    .map(|e| e.name.clone())
+                    .unwrap_or_else(|| {
+                        fav_path
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().to_string())
+                            .unwrap_or_else(|| fav_path.display().to_string())
+                    });
+                let mut confirm = false;
+                let mut cancel = false;
+                let modal = egui::Modal::new(egui::Id::unique("kwpiano-vst-rename-state"))
+                    .frame(
+                        egui::Frame::NONE
+                            .fill(pal.panel)
+                            .stroke(Stroke::new(1.0, pal.border))
+                            .corner_radius(cr(8.0))
+                            .inner_margin(egui::Margin::same(14)),
+                    )
+                    .show(ui.ctx(), |ui| {
+                        ui.set_width(320.0);
+                        ui.label(
+                            egui::RichText::new(lang.pick(
+                                "重命名收藏状态",
+                                "Rename favorite state",
+                            ))
+                            .size(14.0)
+                            .strong()
+                            .color(pal.text),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} · {}",
+                                lang.pick("插件", "Plugin"),
+                                plugin_name
+                            ))
+                            .size(10.5)
+                            .color(pal.dim),
+                        );
+                        ui.add_space(6.0);
+                        let edit = ui.add(
+                            egui::TextEdit::singleline(&mut self.vst_rename_input)
+                                .hint_text(lang.pick(
+                                    "输入状态名称（留空恢复插件名）",
+                                    "State name (empty = plugin name)",
+                                ))
+                                .desired_width(f32::INFINITY),
+                        );
+                        if edit.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        {
+                            confirm = true;
+                        }
+                        ui.add_space(12.0);
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui
+                                    .button(lang.pick("重命名", "Rename"))
+                                    .clicked()
+                                {
+                                    confirm = true;
+                                }
+                                if ui.button(lang.pick("取消", "Cancel")).clicked() {
+                                    cancel = true;
+                                }
+                            },
+                        );
+                    });
+                if modal.should_close() || cancel {
+                    self.vst_rename_target = None;
+                }
+                if confirm {
+                    let name = self.vst_rename_input.trim().to_string();
+                    self.rename_vst_favorite_state(&fav_id, &name);
+                    self.vst_rename_target = None;
+                    ui.ctx().request_repaint();
                 }
             }
         });

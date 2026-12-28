@@ -298,7 +298,16 @@ fn main() -> eframe::Result<()> {
                 log::log(format!(
                     "startup: config sound=vst -> VST preload spawned in background: {p}"
                 ));
-                Some(vst::spawn_preload(std::path::PathBuf::from(p), 48_000))
+                let fav_blob = cfg
+                    .vst_active_favorite
+                    .as_deref()
+                    .and_then(|id| vst::read_favorite_state_blob(id).ok().flatten());
+                Some(vst::spawn_preload(
+                    std::path::PathBuf::from(p),
+                    48_000,
+                    fav_blob.is_none(),
+                    fav_blob,
+                ))
             }
             None => {
                 log::log("startup: config sound=vst but vst_plugin is empty (no preload)");

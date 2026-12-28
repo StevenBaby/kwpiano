@@ -20,13 +20,98 @@ impl kwp {
     }
 
     pub(super) fn vst_display_name(&self) -> Option<String> {
-        if let Some(inst) = self.shared.vst.instance() {
-            return Some(inst.name().to_string());
+        let (base, path) = if let Some(inst) = self.shared.vst.instance() {
+            (inst.name().to_string(), Some(inst.path().to_path_buf()))
+        } else {
+            let p = self.vst_path.as_ref()?;
+            (
+                p.file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| p.display().to_string()),
+                Some(p.clone()),
+            )
+        };
+        if let Some(state) = path
+            .as_deref()
+            .and_then(|p| self.vst_state_name_for_path(p))
+        {
+            Some(format!("{base} ({state})"))
+        } else {
+            Some(base)
         }
-        self.vst_path
-            .as_ref()
-            .and_then(|p| p.file_stem())
+    }
+
+    /// Render the Sound menu's Favorites / Recent submenus; selections are
+    /// returned through `pick_fav` and `pick_recent`.
+    pub(super) fn vst_sound_submenus(
+        &self,
+        ui: &mut egui::Ui,
+        lang: UiLang,
+        pick_fav: &mut Option<(PathBuf, String)>,
+        pick_recent: &mut Option<(PathBuf, Option<String>)>,
+    ) {
+        ui.menu_button(lang.pick("收藏", "Favorites"), |ui| {
+            if self.vst_favorites.is_empty() {
+                ui.add_enabled(
+                    false,
+                    egui::Button::new(lang.pick("暂无收藏", "No favorites")),
+                );
+            } else {
+                for f in &self.vst_favorites {
+                    let base = self.vst_plugin_name_for_path(&f.path);
+                    let label = match f.name.as_deref().filter(|n| !n.trim().is_empty()) {
+                        Some(n) => format!("{base} ({n})"),
+                        None => base,
+                    };
+                    let active = self.source_vst
+                        && self.vst_active_favorite.as_deref() == Some(f.id.as_str())
+                        && self.vst_path.as_ref().is_some_and(|p| {
+                            crate::vst::path_key(p) == crate::vst::path_key(&f.path)
+                        });
+                    if ui.selectable_label(active, label).clicked() {
+                        *pick_fav = Some((f.path.clone(), f.id.clone()));
+                    }
+                }
+            }
+        });
+        ui.menu_button(lang.pick("最近", "Recent"), |ui| {
+            if self.vst_recent.is_empty() {
+                ui.add_enabled(
+                    false,
+                    egui::Button::new(lang.pick("暂无最近记录", "No recent items")),
+                );
+            } else {
+                for r in &self.vst_recent {
+                    let base = self.vst_plugin_name_for_path(&r.path);
+                    let state = r
+                        .favorite_id
+                        .as_deref()
+                        .and_then(|id| self.vst_favorite_name(id));
+                    let label = match state {
+                        Some(n) => format!("{base} ({n})"),
+                        None => base,
+                    };
+                    if ui.selectable_label(false, label).clicked() {
+                        *pick_recent = Some((r.path.clone(), r.favorite_id.clone()));
+                    }
+                }
+            }
+        });
+    }
+
+    /// Base display name for a plug-in path (from the scan list, or file stem).
+    pub(super) fn vst_plugin_name_for_path(&self, path: &Path) -> String {
+        let pk = crate::vst::path_key(path);
+        if let Some(e) = self
+            .vst_plugins
+            .iter()
+            .find(|e| crate::vst::path_key(&e.path) == pk)
+        {
+            return e.name.clone();
+        }
+        path.file_stem()
             .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.display().to_string())
     }
 
     pub(super) fn vst_editor_is_open(&self) -> bool {
@@ -119,7 +204,16 @@ impl kwp {
         if self.shared.vst.has_instance() {
             self.set_source(SoundSource::Vst);
         } else if let Some(path) = self.vst_path.clone() {
-            self.load_vst_path(&path, true);
+            // When the app starts in a built-in sound source, the first switch
+            // back to VST should restore the saved active favourite state, not
+            // just the base state (which may be a different/default sound).
+            if let Some(fid) = self.vst_active_favorite.clone()
+                && self.vst_favorites.iter().any(|f| f.id == fid)
+            {
+                self.load_vst_favorite(&path, &fid, true);
+            } else {
+                self.load_vst_path(&path, true);
+            }
         } else {
             self.open_vst_manager_window(ctx);
         }
@@ -129,26 +223,487 @@ impl kwp {
     /// any) keeps playing until the new one is ready; [`Self::poll_vst_load`]
     /// swaps it in on the UI thread.
     pub(super) fn load_vst_path(&mut self, path: &Path, switch_source: bool) {
-        self.start_vst_load(path, switch_source, true);
+        if self.try_switch_state_in_place(path, None, switch_source) {
+            return;
+        }
+        self.start_vst_load(path, switch_source, true, true, None);
     }
 
-    fn start_vst_load(&mut self, path: &Path, switch_source: bool, save_old_state: bool) {
-        if self.vst_load.as_ref().is_some_and(|j| j.path == path) {
+    /// Load a plug-in without restoring its saved UI/parameter state.
+    pub(super) fn load_vst_path_fresh(&mut self, path: &Path, switch_source: bool) {
+        self.start_vst_load(path, switch_source, true, false, None);
+    }
+
+    /// Load a plug-in using an independent favourite state slot.
+    pub(super) fn load_vst_favorite(
+        &mut self,
+        path: &Path,
+        favorite_id: &str,
+        switch_source: bool,
+    ) {
+        if self.try_switch_state_in_place(path, Some(favorite_id), switch_source) {
+            return;
+        }
+        self.start_vst_load(
+            path,
+            switch_source,
+            true,
+            false,
+            Some(favorite_id.to_string()),
+        );
+    }
+
+    /// Reuse the currently loaded instance when its path matches, applying the
+    /// target favourite/base state in place. Needed for plug-ins like Keyscape
+    /// whose Spectrasonics engine cannot initialise a second/reloaded instance
+    /// in one process (the new instance stays silent while the old one works).
+    fn try_switch_state_in_place(
+        &mut self,
+        path: &Path,
+        favorite_id: Option<&str>,
+        switch_source: bool,
+    ) -> bool {
+        let key = crate::vst::path_key(path);
+        let target_sr = self.audio.sample_rate.max(8_000);
+        let Some(inst) = self
+            .shared
+            .vst
+            .instance()
+            .filter(|i| crate::vst::path_key(i.path()) == key && i.sample_rate() == target_sr)
+        else {
+            return false;
+        };
+        self.save_vst_state("switching state in place");
+        let blob = if let Some(fid) = favorite_id {
+            match crate::vst::read_favorite_state_blob(fid) {
+                Ok(b) => b,
+                Err(e) => {
+                    crate::log::log(format!("vst: could not read favourite state {fid}: {e}"));
+                    None
+                }
+            }
+        } else {
+            match inst.read_saved_state_blob() {
+                Ok(b) => b,
+                Err(e) => {
+                    crate::log::log(format!("vst: could not read base state: {e}"));
+                    None
+                }
+            }
+        };
+        if let Some(blob) = blob {
+            match inst.apply_state_blob(&blob) {
+                Ok(()) => crate::log::log(format!(
+                    "vst: applied {} state in place for {} ({} bytes)",
+                    if favorite_id.is_some() {
+                        "favourite"
+                    } else {
+                        "base"
+                    },
+                    inst.name(),
+                    blob.len()
+                )),
+                Err(e) => {
+                    crate::log::log(format!(
+                        "vst: failed to apply state in place for {}: {e}",
+                        inst.name()
+                    ));
+                    self.vst_error = Some(e);
+                    return true;
+                }
+            }
+        } else if favorite_id.is_some() {
+            crate::log::log(format!(
+                "vst: no saved blob for favourite {} yet; keeping current sound state",
+                favorite_id.unwrap_or("")
+            ));
+        }
+        self.shared.vst.panic();
+        self.vst_active_favorite = favorite_id.map(str::to_string);
+        self.vst_fresh_protected = false;
+        self.vst_dirty = false;
+        self.vst_last_autosave = Instant::now();
+        crate::config::update(|c| {
+            c.vst_active_favorite = self.vst_active_favorite.clone();
+        });
+        self.record_vst_recent(path, favorite_id);
+        if switch_source && !self.source_vst {
+            self.set_source(SoundSource::Vst);
+        }
+        self.shared.resync_sustain();
+        true
+    }
+
+    fn start_vst_load(
+        &mut self,
+        path: &Path,
+        switch_source: bool,
+        save_old_state: bool,
+        restore_state: bool,
+        favorite_id: Option<String>,
+    ) {
+        if self
+            .vst_load
+            .as_ref()
+            .is_some_and(|j| j.path == path && j.favorite_id == favorite_id)
+        {
             return;
         }
         let sr = self.audio.sample_rate.max(8_000);
         if save_old_state && self.shared.vst.has_instance() {
             self.save_vst_state("loading plug-in");
         }
-        crate::log::log(format!("vst: loading {} (background)", path.display()));
+        // Reloading the same plug-in (e.g. switching between favourite states
+        // of Keyscape) must not keep a live old instance around: some
+        // engines (Spectrasonics) cannot run two instances in one process and
+        // the newly loaded instance ends up silent. Drop the old one first.
+        let same_plugin = self
+            .shared
+            .vst
+            .instance()
+            .is_some_and(|i| crate::vst::path_key(i.path()) == crate::vst::path_key(path));
+        if same_plugin {
+            crate::log::log(format!(
+                "vst: unloading current instance before reloading same plug-in {}",
+                path.display()
+            ));
+            self.shared.vst.set_instance(None);
+        }
+        // A favourite load passes its independent state blob into the loader
+        // so it is applied before `start_processing()` (afterwards some plug-ins
+        // like Keyscape go silent). Fall back to the base state if the slot has
+        // no blob yet.
+        let favorite_blob = favorite_id
+            .as_deref()
+            .and_then(|fid| crate::vst::read_favorite_state_blob(fid).ok().flatten());
+        let restore_base = if favorite_id.is_some() {
+            favorite_blob.is_none()
+        } else {
+            restore_state
+        };
+        crate::log::log(format!(
+            "vst: loading {} (background, {})",
+            path.display(),
+            if favorite_id.is_some() {
+                "with favourite state"
+            } else if restore_base {
+                "with saved state"
+            } else {
+                "fresh / no state"
+            }
+        ));
         self.vst_error = None;
-        let preload = crate::vst::spawn_preload(path.to_path_buf(), sr);
+        let preload =
+            crate::vst::spawn_preload(path.to_path_buf(), sr, restore_base, favorite_blob);
         self.vst_load = Some(VstLoadJob {
             path: preload.path,
             started: preload.started,
             switch_source,
+            restore_state: restore_base,
+            favorite_id,
             rx: preload.rx,
         });
+    }
+
+    /// Whether any favourite state exists for this plug-in path.
+    pub(super) fn vst_is_favorite(&self, path: &Path) -> bool {
+        let key = crate::vst::path_key(path);
+        self.vst_favorites
+            .iter()
+            .any(|f| crate::vst::path_key(&f.path) == key)
+    }
+
+    /// Display name of a favourite entry (its custom state label).
+    pub(super) fn vst_favorite_name(&self, id: &str) -> Option<&str> {
+        self.vst_favorites
+            .iter()
+            .find(|f| f.id == id)
+            .and_then(|f| f.name.as_deref())
+            .filter(|n| !n.trim().is_empty())
+    }
+
+    fn vst_state_name_for_path(&self, path: &Path) -> Option<&str> {
+        let pk = crate::vst::path_key(path);
+        if let Some(id) = self.vst_active_favorite.as_deref()
+            && let Some(f) = self
+                .vst_favorites
+                .iter()
+                .find(|f| f.id == id && crate::vst::path_key(&f.path) == pk)
+        {
+            return f.name.as_deref().filter(|n| !n.trim().is_empty());
+        }
+        let mut named = self
+            .vst_favorites
+            .iter()
+            .filter(|f| crate::vst::path_key(&f.path) == pk)
+            .filter_map(|f| f.name.as_deref().filter(|n| !n.trim().is_empty()));
+        let first = named.next()?;
+        if named.next().is_none() {
+            Some(first)
+        } else {
+            None
+        }
+    }
+
+    fn next_favorite_id(&self, path: &Path) -> String {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in crate::vst::path_key(path).as_bytes() {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let mut seed = 0u64;
+        loop {
+            seed = seed.wrapping_add(1);
+            let id = format!("f{nanos:x}{seed:x}{h:08x}");
+            if !self.vst_favorites.iter().any(|f| f.id == id) {
+                break id;
+            }
+        }
+    }
+
+    fn persist_vst_favorites(&mut self) {
+        let list: Vec<crate::config::VstFavoriteConfig> = self
+            .vst_favorites
+            .iter()
+            .map(|f| crate::config::VstFavoriteConfig::Entry {
+                id: f.id.clone(),
+                path: f.path.to_string_lossy().to_string(),
+                name: f.name.clone(),
+            })
+            .collect();
+        let active = self.vst_active_favorite.clone();
+        crate::config::update(|c| {
+            c.vst_favorites = if list.is_empty() { None } else { Some(list) };
+            c.vst_favorite_names = None;
+            c.vst_active_favorite = active;
+        });
+    }
+
+    fn persist_vst_recent(&mut self) {
+        let list: Vec<crate::config::VstRecentConfig> = self
+            .vst_recent
+            .iter()
+            .map(|r| crate::config::VstRecentConfig::Entry {
+                path: r.path.to_string_lossy().to_string(),
+                favorite_id: r.favorite_id.clone(),
+            })
+            .collect();
+        crate::config::update(|c| {
+            c.vst_recent = if list.is_empty() { None } else { Some(list) };
+        });
+    }
+
+    /// Toggle favourite state:
+    /// - `favorite_id` Some: remove that specific favourite slot.
+    /// - None: remove all favourites for the path if any exist, otherwise
+    ///   create a new favourite (capturing the live state when loaded).
+    pub(super) fn toggle_vst_favorite(&mut self, path: &Path, favorite_id: Option<&str>) {
+        if let Some(id) = favorite_id {
+            self.remove_vst_favorite_by_id(id);
+            return;
+        }
+        let key = crate::vst::path_key(path);
+        let existing: Vec<String> = self
+            .vst_favorites
+            .iter()
+            .filter(|f| crate::vst::path_key(&f.path) == key)
+            .map(|f| f.id.clone())
+            .collect();
+        if !existing.is_empty() {
+            if existing.len() == 1 {
+                self.remove_vst_favorite_by_id(&existing[0]);
+            } else {
+                crate::log::log(format!(
+                    "vst: {} has {} favourite states; manage individual states in Favorites",
+                    path.display(),
+                    existing.len()
+                ));
+            }
+            return;
+        }
+        let id = self.next_favorite_id(path);
+        let live_blob = self
+            .shared
+            .vst
+            .instance()
+            .filter(|i| crate::vst::path_key(i.path()) == key)
+            .and_then(|i| i.state_blob().ok());
+        if let Some(blob) = live_blob {
+            let _ = crate::vst::save_favorite_state_blob(&id, path, &blob);
+        }
+        self.vst_favorites.insert(
+            0,
+            VstFavoriteEntry {
+                id: id.clone(),
+                path: path.to_path_buf(),
+                name: None,
+            },
+        );
+        self.persist_vst_favorites();
+        crate::log::log(format!("vst: added favourite {} ({id})", path.display()));
+    }
+
+    /// Rename (or clear, when empty) the label of one favourite state slot.
+    pub(super) fn rename_vst_favorite_state(&mut self, id: &str, name: &str) {
+        let trimmed = name.trim();
+        if let Some(f) = self.vst_favorites.iter_mut().find(|f| f.id == id) {
+            f.name = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+        self.persist_vst_favorites();
+        crate::log::log(format!("vst: renamed favourite state {id} -> {trimmed:?}"));
+    }
+
+    /// Duplicate one favourite state slot, including its saved state blob.
+    pub(super) fn copy_vst_favorite(&mut self, id: &str, copy_word: &str) -> Option<String> {
+        let idx = self.vst_favorites.iter().position(|f| f.id == id)?;
+        let orig = self.vst_favorites[idx].clone();
+        let new_id = self.next_favorite_id(&orig.path);
+        let copy_name = match orig
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+        {
+            Some(n) => format!("{n} {copy_word}"),
+            None => copy_word.to_string(),
+        };
+        let mut copied =
+            crate::vst::copy_favorite_state_blob(&orig.id, &new_id, &orig.path).unwrap_or(false);
+        if !copied
+            && let Some(inst) = self
+                .shared
+                .vst
+                .instance()
+                .filter(|i| crate::vst::path_key(i.path()) == crate::vst::path_key(&orig.path))
+            && let Ok(blob) = inst.state_blob()
+        {
+            copied = crate::vst::save_favorite_state_blob(&new_id, &orig.path, &blob).is_ok();
+        }
+        let entry = VstFavoriteEntry {
+            id: new_id.clone(),
+            path: orig.path.clone(),
+            name: Some(copy_name),
+        };
+        self.vst_favorites.insert(idx + 1, entry);
+        self.persist_vst_favorites();
+        crate::log::log(format!(
+            "vst: duplicated favourite state {} -> {} (state copied: {copied})",
+            orig.id, new_id
+        ));
+        Some(new_id)
+    }
+
+    /// Remove one specific favourite state slot.
+    pub(super) fn remove_vst_favorite_by_id(&mut self, id: &str) {
+        let Some(idx) = self.vst_favorites.iter().position(|f| f.id == id) else {
+            return;
+        };
+        let removed = self.vst_favorites.remove(idx);
+        let _ = crate::vst::remove_favorite_state_blob(&removed.id);
+        if self.vst_active_favorite.as_deref() == Some(removed.id.as_str()) {
+            self.vst_active_favorite = None;
+        }
+        let mut recent_changed = false;
+        for r in &mut self.vst_recent {
+            if r.favorite_id.as_deref() == Some(removed.id.as_str()) {
+                r.favorite_id = None;
+                recent_changed = true;
+            }
+        }
+        if recent_changed {
+            self.persist_vst_recent();
+        }
+        self.persist_vst_favorites();
+        crate::log::log(format!(
+            "vst: removed favourite {} ({})",
+            removed.path.display(),
+            removed.id
+        ));
+    }
+
+    /// Clear all favourite state slots and their state blobs.
+    pub(super) fn clear_vst_favorites(&mut self) {
+        for f in self.vst_favorites.drain(..) {
+            let _ = crate::vst::remove_favorite_state_blob(&f.id);
+        }
+        self.vst_active_favorite = None;
+        let mut recent_changed = false;
+        for r in &mut self.vst_recent {
+            if r.favorite_id.is_some() {
+                r.favorite_id = None;
+                recent_changed = true;
+            }
+        }
+        if recent_changed {
+            self.persist_vst_recent();
+        }
+        self.persist_vst_favorites();
+        crate::log::log("vst: cleared favourites");
+    }
+
+    /// Remove one Recent entry (matched by plug-in path and state slot).
+    pub(super) fn remove_vst_recent(&mut self, path: &Path, favorite_id: Option<&str>) {
+        let key = crate::vst::path_key(path);
+        let fid = favorite_id.map(str::to_string);
+        self.vst_recent
+            .retain(|r| !(crate::vst::path_key(&r.path) == key && r.favorite_id == fid));
+        self.persist_vst_recent();
+        crate::log::log(format!("vst: removed from recent {}", path.display()));
+    }
+
+    /// Clear the Recent list and persist the change.
+    pub(super) fn clear_vst_recent(&mut self) {
+        self.vst_recent.clear();
+        self.persist_vst_recent();
+        crate::log::log("vst: cleared recent list");
+    }
+
+    fn record_vst_recent(&mut self, path: &Path, favorite_id: Option<&str>) {
+        let key = crate::vst::path_key(path);
+        let fid = favorite_id.map(str::to_string);
+        // Keep each loaded state slot as its own Recent row so multiple
+        // favourite states of the same plug-in are all visible.
+        self.vst_recent
+            .retain(|r| !(crate::vst::path_key(&r.path) == key && r.favorite_id == fid));
+        self.vst_recent.insert(
+            0,
+            VstRecentEntry {
+                path: path.to_path_buf(),
+                favorite_id: fid,
+            },
+        );
+        self.vst_recent.truncate(20);
+        self.persist_vst_recent();
+    }
+
+    /// Move a favourite state relative to another one (drag reorder).
+    pub(super) fn move_vst_favorite(&mut self, drag_id: &str, target_id: &str, after: bool) {
+        if drag_id == target_id {
+            return;
+        }
+        let Some(old) = self.vst_favorites.iter().position(|f| f.id == drag_id) else {
+            return;
+        };
+        let item = self.vst_favorites.remove(old);
+        let Some(tpos) = self.vst_favorites.iter().position(|f| f.id == target_id) else {
+            self.vst_favorites.insert(old, item);
+            return;
+        };
+        let insert = if after { tpos + 1 } else { tpos };
+        let insert = insert.min(self.vst_favorites.len());
+        self.vst_favorites.insert(insert, item);
+        self.persist_vst_favorites();
+        crate::log::log(format!(
+            "vst: reordered favourite {drag_id} relative to {target_id} (after={after})"
+        ));
     }
 
     /// Reset the loaded plug-in's configuration: delete its saved state file
@@ -181,13 +736,16 @@ impl kwp {
         }
         self.vst_reset_in_progress = true;
         self.vst_dirty = false;
+        self.vst_fresh_protected = false;
+        self.vst_active_favorite = None;
+        crate::config::update(|c| c.vst_active_favorite = None);
         if inst.editor_is_open() {
             let _ = inst.close_editor();
         }
         crate::log::log(format!(
             "vst: resetting plugin configuration ({name}) -> reloading defaults"
         ));
-        self.start_vst_load(&path, false, false);
+        self.start_vst_load(&path, false, false, false, None);
     }
 
     /// Non-blocking poll for a finished background plug-in load.
@@ -226,15 +784,67 @@ impl kwp {
                 let kind = handle.kind_badge();
                 let loaded_sr = handle.sample_rate();
                 let has_editor = handle.has_editor();
+                let loaded_favorite_id = job.favorite_id.clone();
+                let fresh_protected = loaded_favorite_id.is_none()
+                    && !job.restore_state
+                    && !self.vst_reset_in_progress
+                    && handle.has_saved_state();
+                if fresh_protected {
+                    crate::log::log(format!(
+                        "vst: preserving existing saved state for {name} (fresh load will not overwrite it)"
+                    ));
+                }
+                // If a stateful base load's blob matches exactly one favourite
+                // state slot (the base state mirrors the last active favourite),
+                // restore that favourite binding so its "(name)" stays visible.
+                let matched_favorite = if loaded_favorite_id.is_none()
+                    && job.restore_state
+                    && !self.vst_reset_in_progress
+                {
+                    handle.state_blob().ok().and_then(|live| {
+                        let pk = crate::vst::path_key(&path);
+                        let mut found: Option<String> = None;
+                        for f in &self.vst_favorites {
+                            if crate::vst::path_key(&f.path) != pk {
+                                continue;
+                            }
+                            if let Ok(Some(fb)) = crate::vst::read_favorite_state_blob(&f.id)
+                                && fb == live
+                            {
+                                if found.is_some() {
+                                    return None;
+                                }
+                                found = Some(f.id.clone());
+                            }
+                        }
+                        found
+                    })
+                } else {
+                    None
+                };
+                if let Some(fid) = matched_favorite.as_deref() {
+                    crate::log::log(format!(
+                        "vst: matched loaded base state to favourite state {fid}"
+                    ));
+                }
+                let favorite_id = loaded_favorite_id.or(matched_favorite);
                 self.shared.vst.set_instance(Some(handle));
                 self.shared.resync_sustain();
                 self.vst_path = Some(path.clone());
                 self.vst_error = None;
                 self.vst_dirty = false;
+                self.vst_fresh_protected = fresh_protected;
+                self.vst_active_favorite = if self.vst_reset_in_progress {
+                    None
+                } else {
+                    favorite_id
+                };
                 self.vst_last_autosave = Instant::now();
                 crate::config::update(|c| {
                     c.vst_plugin = Some(path.to_string_lossy().to_string());
+                    c.vst_active_favorite = self.vst_active_favorite.clone();
                 });
+                self.record_vst_recent(&path, self.vst_active_favorite.clone().as_deref());
                 crate::log::log(format!(
                     "vst: loaded {name} by {vendor} [{kind}] @ {loaded_sr} Hz ({elapsed_ms:.0} ms, {:.1} ms after start, editor: {has_editor})",
                     self.started.elapsed().as_secs_f64() * 1000.0
@@ -332,7 +942,18 @@ impl kwp {
             self.vst_dirty = false;
             return;
         };
-        match inst.save_state_to_disk() {
+        // Direct-list / fresh loads must never overwrite an existing saved
+        // state (used by Favorites and Recent).
+        if self.vst_fresh_protected {
+            crate::log::log(format!(
+                "vst: skipped state save for {} ({why}; fresh load preserves existing saved state)",
+                inst.name()
+            ));
+            self.vst_dirty = false;
+            self.vst_last_autosave = Instant::now();
+            return;
+        }
+        match inst.save_state_to_slot(self.vst_active_favorite.as_deref()) {
             Ok(n) if n > 0 => {
                 crate::log::log(format!(
                     "vst: saved state for {} ({n} bytes, {why})",

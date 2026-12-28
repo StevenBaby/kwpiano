@@ -21,6 +21,8 @@ impl kwp {
                 let mut open_nocturne_settings = false;
                 let mut pick_gs = false;
                 let mut pick_vst = false;
+                let mut pick_vst_favorite: Option<(PathBuf, String)> = None;
+                let mut pick_vst_recent: Option<(PathBuf, Option<String>)> = None;
                 let mut open_vst = false;
                 let mut toggle_editor = false;
                 let vst_has_instance = self.shared.vst.has_instance();
@@ -180,6 +182,12 @@ impl kwp {
                                 pick_vst = true;
                             }
                         }
+                        self.vst_sound_submenus(
+                            ui,
+                            self.lang,
+                            &mut pick_vst_favorite,
+                            &mut pick_vst_recent,
+                        );
                         if vst_has_instance {
                             let label = if vst_editor_close {
                                 self.lang.pick("关闭编辑器", "Close Editor")
@@ -239,6 +247,18 @@ impl kwp {
                 }
                 if pick_vst {
                     self.activate_vst(ui.ctx());
+                }
+                if let Some((path, id)) = pick_vst_favorite {
+                    self.load_vst_favorite(&path, &id, true);
+                    egui::Popup::close_all(ui.ctx());
+                }
+                if let Some((path, fid)) = pick_vst_recent {
+                    if let Some(id) = fid {
+                        self.load_vst_favorite(&path, &id, true);
+                    } else {
+                        self.load_vst_path(&path, true);
+                    }
+                    egui::Popup::close_all(ui.ctx());
                 }
                 if open_vst {
                     self.open_vst_manager_window(ui.ctx());

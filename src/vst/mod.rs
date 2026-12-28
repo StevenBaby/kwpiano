@@ -875,6 +875,36 @@ pub fn bridge_worker_path() -> PathBuf {
 mod handle;
 mod instance;
 mod state;
+
+/// State key prefix used for independent favourite-state slots.
+pub fn favorite_state_key(id: &str) -> String {
+    let clean: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    format!("fav_{clean}")
+}
+
+pub fn read_favorite_state_blob(id: &str) -> Result<Option<Vec<u8>>, String> {
+    state::load_state_blob(&favorite_state_key(id), Path::new(""))
+}
+
+pub fn save_favorite_state_blob(id: &str, path: &Path, blob: &[u8]) -> Result<usize, String> {
+    state::save_state_blob(&favorite_state_key(id), path, blob)
+}
+
+pub fn copy_favorite_state_blob(from_id: &str, to_id: &str, path: &Path) -> Result<bool, String> {
+    let Some(blob) = read_favorite_state_blob(from_id)? else {
+        return Ok(false);
+    };
+    save_favorite_state_blob(to_id, path, &blob)?;
+    Ok(true)
+}
+
+pub fn remove_favorite_state_blob(id: &str) -> Result<bool, String> {
+    state::remove_state_blob(&favorite_state_key(id))
+}
 #[cfg(test)]
 mod tests;
 

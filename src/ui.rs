@@ -79,6 +79,8 @@ struct VstLoadJob {
     path: PathBuf,
     started: Instant,
     switch_source: bool,
+    restore_state: bool,
+    favorite_id: Option<String>,
     rx: std::sync::mpsc::Receiver<Result<Arc<VstHandle>, String>>,
 }
 
@@ -251,7 +253,13 @@ pub struct kwp {
     vst_search: String,
     vst_tab: VstTab,
     vst_group: VstGroup,
-    vst_collapsed: std::collections::HashSet<String>,
+    vst_expanded: std::collections::HashSet<String>,
+    vst_recent: Vec<VstRecentEntry>,
+    vst_favorites: Vec<VstFavoriteEntry>,
+    vst_active_favorite: Option<String>,
+    vst_fav_drag: Option<String>,
+    vst_rename_target: Option<String>,
+    vst_rename_input: String,
     vst_scan_paths: Vec<PathBuf>,
     vst_scan_excluded: Vec<PathBuf>,
     vst_editor_was_open: bool,
@@ -262,6 +270,9 @@ pub struct kwp {
     center_vst: bool,
     vst_dirty: bool,
     vst_dirty_since: Instant,
+    /// A fresh-loaded plug-in whose saved state already existed on disk:
+    /// never autosave/exit-save over that state so Recent/Favorites keep it.
+    vst_fresh_protected: bool,
     peak_l: f32,
     peak_r: f32,
     last_tick: Instant,
@@ -680,6 +691,64 @@ impl kwp {
             source_gs,
             vst_pending_autoload
         ));
+        let mut vst_favorites: Vec<VstFavoriteEntry> = Vec::new();
+        if let Some(list) = cfg.vst_favorites.as_ref() {
+            for item in list {
+                match item {
+                    crate::config::VstFavoriteConfig::Legacy(p) => {
+                        let path = PathBuf::from(p);
+                        let key = crate::vst::path_key(&path);
+                        let name = cfg
+                            .vst_favorite_names
+                            .as_ref()
+                            .and_then(|m| m.get(&key))
+                            .cloned();
+                        vst_favorites.push(VstFavoriteEntry {
+                            id: vst_legacy_favorite_id(&path),
+                            path,
+                            name,
+                        });
+                    }
+                    crate::config::VstFavoriteConfig::Entry { id, path, name } => {
+                        vst_favorites.push(VstFavoriteEntry {
+                            id: id.clone(),
+                            path: PathBuf::from(path),
+                            name: name.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        let mut vst_recent: Vec<VstRecentEntry> = Vec::new();
+        if let Some(list) = cfg.vst_recent.as_ref() {
+            for item in list {
+                match item {
+                    crate::config::VstRecentConfig::Legacy(p) => {
+                        let path = PathBuf::from(p);
+                        let pk = crate::vst::path_key(&path);
+                        let fav = vst_favorites
+                            .iter()
+                            .find(|f| crate::vst::path_key(&f.path) == pk)
+                            .map(|f| f.id.clone());
+                        vst_recent.push(VstRecentEntry {
+                            path,
+                            favorite_id: fav,
+                        });
+                    }
+                    crate::config::VstRecentConfig::Entry { path, favorite_id } => {
+                        vst_recent.push(VstRecentEntry {
+                            path: PathBuf::from(path),
+                            favorite_id: favorite_id.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        let vst_active_favorite = cfg
+            .vst_active_favorite
+            .clone()
+            .filter(|id| vst_favorites.iter().any(|f| &f.id == id));
+
         let mut app = Self {
             shared,
             audio,
@@ -812,9 +881,15 @@ impl kwp {
             vst_scanned: false,
             vst_error: None,
             vst_search: String::new(),
-            vst_tab: VstTab::Instruments,
-            vst_group: VstGroup::Flat,
-            vst_collapsed: std::collections::HashSet::new(),
+            vst_tab: VstTab::from_key(cfg.vst_tab.as_deref()),
+            vst_group: VstGroup::from_key(cfg.vst_group.as_deref()),
+            vst_expanded: std::collections::HashSet::new(),
+            vst_recent,
+            vst_favorites,
+            vst_active_favorite,
+            vst_fav_drag: None,
+            vst_rename_target: None,
+            vst_rename_input: String::new(),
             vst_scan_paths,
             vst_scan_excluded,
             vst_editor_was_open: false,
@@ -825,6 +900,7 @@ impl kwp {
             center_vst: false,
             vst_dirty: false,
             vst_dirty_since: Instant::now(),
+            vst_fresh_protected: false,
             peak_l: 0.0,
             peak_r: 0.0,
             last_tick: Instant::now(),
@@ -912,6 +988,8 @@ impl kwp {
                 path: pre.path,
                 started: pre.started,
                 switch_source: false,
+                restore_state: true,
+                favorite_id: app.vst_active_favorite.clone(),
                 rx: pre.rx,
             });
         } else if vst_pending_autoload {
@@ -920,7 +998,11 @@ impl kwp {
                     "ui: starting background VST load {} (parallel with UI/audio init)",
                     path.display()
                 ));
-                app.load_vst_path(&path, false);
+                if let Some(fid) = app.vst_active_favorite.clone() {
+                    app.load_vst_favorite(&path, &fid, false);
+                } else {
+                    app.load_vst_path(&path, false);
+                }
             }
         }
         app

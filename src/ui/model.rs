@@ -62,14 +62,88 @@ pub(super) enum VstTab {
     Settings,
 }
 
+impl VstTab {
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::Instruments => "instruments",
+            Self::Effects => "effects",
+            Self::Settings => "settings",
+        }
+    }
+    pub(super) fn from_key(key: Option<&str>) -> Self {
+        match key {
+            Some("effects") => Self::Effects,
+            Some("settings") => Self::Settings,
+            _ => Self::Instruments,
+        }
+    }
+}
+
+impl VstGroup {
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::Flat => "flat",
+            Self::Folder => "folder",
+            Self::Vendor => "vendor",
+            Self::Type => "type",
+            Self::Recent => "recent",
+            Self::Favorites => "favorites",
+        }
+    }
+    pub(super) fn from_key(key: Option<&str>) -> Self {
+        match key {
+            Some("folder") => Self::Folder,
+            Some("vendor") => Self::Vendor,
+            Some("type") => Self::Type,
+            Some("recent") => Self::Recent,
+            Some("favorites") => Self::Favorites,
+            _ => Self::Flat,
+        }
+    }
+}
+
+impl Default for VstGroup {
+    fn default() -> Self {
+        Self::Flat
+    }
+}
+
 /// Grouping mode for the VST instrument list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum VstGroup {
-    #[default]
     Flat,
     Folder,
     Vendor,
     Type,
+    Recent,
+    Favorites,
+}
+
+/// One entry in the VST manager's Recent list.
+#[derive(Clone, Debug)]
+pub(super) struct VstRecentEntry {
+    pub path: PathBuf,
+    /// Favourite state slot id if this recent item was loaded from a favourite.
+    pub favorite_id: Option<String>,
+}
+
+/// One favourited VST state slot (multiple slots may share one plug-in path).
+#[derive(Clone, Debug)]
+pub(super) struct VstFavoriteEntry {
+    pub id: String,
+    pub path: PathBuf,
+    pub name: Option<String>,
+}
+
+/// Deterministic id for migrating a legacy path-only favourite.
+pub(super) fn vst_legacy_favorite_id(path: &Path) -> String {
+    let key = crate::vst::path_key(path);
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in key.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("m{h:016x}")
 }
 
 /// Renderer / GPU preference (restart required to take effect).

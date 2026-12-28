@@ -261,20 +261,35 @@ impl VstHandle {
         remove_state_blob(&key)
     }
 
-    pub fn save_state_to_disk(&self) -> Result<usize, String> {
+    fn base_state_key(&self) -> String {
         match &self.inner {
-            VstInner::Vst3(v) => v.save_state_to_disk(),
-            VstInner::Vst2(v) => {
-                let blob = v.save_state()?;
-                let key = v.info().state_key();
-                save_state_blob(&key, v.path(), &blob)
-            }
-            VstInner::Vst2_32(v) => {
-                let blob = v.save_state()?;
-                let key = v.info().state_key();
-                save_state_blob(&key, v.path(), &blob)
-            }
+            VstInner::Vst3(v) => vst3_state_key(&v.info, &v.path),
+            VstInner::Vst2(v) => v.info().state_key(),
+            VstInner::Vst2_32(v) => v.info().state_key(),
         }
+    }
+
+    /// Whether a saved state file currently exists on disk for this plug-in.
+    pub fn has_saved_state(&self) -> bool {
+        let key = self.base_state_key();
+        state_path_for_key(&key).is_some_and(|p| p.exists())
+    }
+
+    /// Read the plug-in's base saved-state blob from disk (if any).
+    pub fn read_saved_state_blob(&self) -> Result<Option<Vec<u8>>, String> {
+        load_state_blob(&self.base_state_key(), self.path())
+    }
+
+    /// Save the current state to the plug-in's base slot and, when loaded via
+    /// a favourite state slot, mirror it into that independent favourite slot.
+    pub fn save_state_to_slot(&self, favorite_id: Option<&str>) -> Result<usize, String> {
+        let blob = self.state_blob()?;
+        let key = self.base_state_key();
+        let n = save_state_blob(&key, self.path(), &blob)?;
+        if let Some(id) = favorite_id {
+            save_state_blob(&super::favorite_state_key(id), self.path(), &blob)?;
+        }
+        Ok(n)
     }
 
     /// Capture the live plug-in's full parameter/state blob in memory.
@@ -751,13 +766,23 @@ pub struct VstPreload {
 
 /// Spawn the plug-in loader on a worker thread and return the pending result.
 /// On success that same thread stays alive as the plug-in's editor host.
-pub fn spawn_preload(path: PathBuf, sample_rate: u32) -> VstPreload {
+pub fn spawn_preload(
+    path: PathBuf,
+    sample_rate: u32,
+    restore_state: bool,
+    state_override: Option<Vec<u8>>,
+) -> VstPreload {
     let started = std::time::Instant::now();
     let load_path = path.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            load_inner(&load_path, sample_rate)
+            load_inner(
+                &load_path,
+                sample_rate,
+                restore_state,
+                state_override.as_deref(),
+            )
         }));
         match res {
             Ok(Ok(inner)) => {
@@ -800,7 +825,7 @@ pub fn spawn_preload(path: PathBuf, sample_rate: u32) -> VstPreload {
 /// Load a private VST instance for offline audio rendering (no editor host).
 pub fn load_offline(path: &Path, sample_rate: u32) -> Result<Arc<VstHandle>, String> {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        load_inner(path, sample_rate)
+        load_inner(path, sample_rate, false, None)
     }));
     match res {
         Ok(Ok(inner)) => Ok(Arc::new(VstHandle {
@@ -812,31 +837,55 @@ pub fn load_offline(path: &Path, sample_rate: u32) -> Result<Arc<VstHandle>, Str
     }
 }
 
-fn load_inner(path: &Path, sample_rate: u32) -> Result<VstInner, String> {
+fn load_inner(
+    path: &Path,
+    sample_rate: u32,
+    restore_state: bool,
+    state_override: Option<&[u8]>,
+) -> Result<VstInner, String> {
     let fmt = detect_format(path)?;
     let sr = sample_rate.max(8_000);
     match fmt {
         VstFormat::Vst3 => {
-            let inst = VstInstance::load(path, sr)?;
+            let inst = VstInstance::load(path, sr, restore_state, state_override)?;
             Ok(VstInner::Vst3(inst))
         }
         VstFormat::Vst2_64 => {
             let inst = Vst2Instance::load(path, sr, CHUNK_FRAMES)?;
-            let key = inst.info().state_key();
-            match load_state_blob(&key, path) {
-                Ok(Some(blob)) => match inst.load_state(&blob) {
+            if let Some(blob) = state_override {
+                match inst.load_state(blob) {
                     Ok(()) => crate::log::log(format!(
-                        "vst2: restored state for {} ({} bytes)",
+                        "vst2: restored override state for {} ({} bytes)",
                         inst.info().name,
                         blob.len()
                     )),
                     Err(e) => crate::log::log(format!(
-                        "vst2: failed to restore state for {}: {e}",
+                        "vst2: failed to apply override state for {}: {e}",
                         inst.info().name
                     )),
-                },
-                Ok(None) => {}
-                Err(e) => crate::log::log(format!("vst2: state restore skipped: {e}")),
+                }
+            } else if restore_state {
+                let key = inst.info().state_key();
+                match load_state_blob(&key, path) {
+                    Ok(Some(blob)) => match inst.load_state(&blob) {
+                        Ok(()) => crate::log::log(format!(
+                            "vst2: restored state for {} ({} bytes)",
+                            inst.info().name,
+                            blob.len()
+                        )),
+                        Err(e) => crate::log::log(format!(
+                            "vst2: failed to restore state for {}: {e}",
+                            inst.info().name
+                        )),
+                    },
+                    Ok(None) => {}
+                    Err(e) => crate::log::log(format!("vst2: state restore skipped: {e}")),
+                }
+            } else {
+                crate::log::log(format!(
+                    "vst2: fresh load for {} (saved state not restored)",
+                    inst.info().name
+                ));
             }
             Ok(VstInner::Vst2(inst))
         }
@@ -849,21 +898,40 @@ fn load_inner(path: &Path, sample_rate: u32) -> Result<VstInner, String> {
                 ));
             }
             let br = Vst2Bridge::load(&worker, path, sr)?;
-            let key = br.info().state_key();
-            match load_state_blob(&key, path) {
-                Ok(Some(blob)) => match br.load_state(&blob) {
+            if let Some(blob) = state_override {
+                match br.load_state(blob) {
                     Ok(()) => crate::log::log(format!(
-                        "vst2(32): restored state for {} ({} bytes)",
+                        "vst2(32): restored override state for {} ({} bytes)",
                         br.info().name,
                         blob.len()
                     )),
                     Err(e) => crate::log::log(format!(
-                        "vst2(32): failed to restore state for {}: {e}",
+                        "vst2(32): failed to apply override state for {}: {e}",
                         br.info().name
                     )),
-                },
-                Ok(None) => {}
-                Err(e) => crate::log::log(format!("vst2(32): state restore skipped: {e}")),
+                }
+            } else if restore_state {
+                let key = br.info().state_key();
+                match load_state_blob(&key, path) {
+                    Ok(Some(blob)) => match br.load_state(&blob) {
+                        Ok(()) => crate::log::log(format!(
+                            "vst2(32): restored state for {} ({} bytes)",
+                            br.info().name,
+                            blob.len()
+                        )),
+                        Err(e) => crate::log::log(format!(
+                            "vst2(32): failed to restore state for {}: {e}",
+                            br.info().name
+                        )),
+                    },
+                    Ok(None) => {}
+                    Err(e) => crate::log::log(format!("vst2(32): state restore skipped: {e}")),
+                }
+            } else {
+                crate::log::log(format!(
+                    "vst2(32): fresh load for {} (saved state not restored)",
+                    br.info().name
+                ));
             }
             br.start()?;
             Ok(VstInner::Vst2_32(br))
