@@ -9,7 +9,10 @@ impl kwp {
             .show(ui, |ui| {
                 let pal = self.pal;
                 let lang = self.lang;
-                let version = crate::version_label();
+                let full_version = crate::window_title();
+                let version = full_version
+                    .strip_prefix("kwpiano ")
+                    .unwrap_or(&full_version);
                 let repo = "github.com/StevenBaby/kwpiano";
                 let repo_url = "https://github.com/StevenBaby/kwpiano";
 
@@ -79,7 +82,7 @@ impl kwp {
                     ui.add_space(3.0);
                 };
 
-                dashes(ui, lang.pick("版本", "Version"), version);
+                dashes(ui, lang.pick("版本", "Version"), &full_version);
                 ui.horizontal(|ui| {
                     ui.add_sized(
                         [92.0, 18.0],

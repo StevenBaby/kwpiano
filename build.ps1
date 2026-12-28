@@ -48,9 +48,11 @@ $buildLabel = $null
 if ($Fast) {
     # Match `cargo fast`: no RUSTFLAGS, so both commands share the incremental cache.
     Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
-    $buildLabel = "v_dbg_" + (Get-Date -Format "HHmmss")
+    $now = Get-Date
+    $buildLabel = "v_dbg_" + ($now.ToString("HHmmss"))
     $env:KWPIANO_BUILD_LABEL = $buildLabel
-    Write-Host "debug build label: $buildLabel"
+    $env:KWPIANO_BUILD_TIME = $now.ToString("yyyy-MM-dd HH:mm:ss")
+    Write-Host "debug build label: $buildLabel ($($env:KWPIANO_BUILD_TIME))"
     cargo build --profile fast
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     New-Item -ItemType Directory -Force dist | Out-Null
@@ -68,6 +70,7 @@ if ($Fast) {
     exit 0
 }
 Remove-Item Env:KWPIANO_BUILD_LABEL -ErrorAction SilentlyContinue
+Remove-Item Env:KWPIANO_BUILD_TIME -ErrorAction SilentlyContinue
 
 # Strip local machine paths (cargo registry, rustup toolchain, repo root) from
 # panic/debug location strings embedded in the shipped executables.

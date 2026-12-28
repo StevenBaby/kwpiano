@@ -22,6 +22,21 @@ pub fn version_label() -> &'static str {
     option_env!("KWPIANO_BUILD_LABEL").unwrap_or(concat!("v", env!("CARGO_PKG_VERSION")))
 }
 
+/// Main-window title: debug/fast builds append `debug YYYY-MM-DD HH:MM:SS`;
+/// release builds show only `kwpiano vX.Y.Z`.
+pub fn window_title() -> String {
+    let base = format!("kwpiano v{}", env!("CARGO_PKG_VERSION"));
+    let is_debug = option_env!("KWPIANO_BUILD_LABEL").is_some() || cfg!(debug_assertions);
+    if is_debug {
+        match option_env!("KWPIANO_BUILD_TIME") {
+            Some(t) if !t.is_empty() => format!("{base} debug {t}"),
+            _ => format!("{base} debug"),
+        }
+    } else {
+        base
+    }
+}
+
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -406,7 +421,7 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1240.0, 780.0])
             .with_min_inner_size([900.0, 140.0])
-            .with_title("kwpiano")
+            .with_title(window_title())
             .with_icon(Arc::new(icon)),
         centered: true,
         renderer: if use_wgpu {

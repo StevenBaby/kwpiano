@@ -24,7 +24,7 @@ impl kwp {
                         .strong()
                         .size(18.0 * s),
                 );
-                let ver_text = crate::version_label();
+                let ver_text = concat!("v", env!("CARGO_PKG_VERSION"));
                 let ver_font = egui::FontId::proportional(8.0 * s);
                 let ver_galley = ui
                     .painter()
