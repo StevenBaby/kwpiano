@@ -46,10 +46,22 @@ impl WindowKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Action {
-    pub window: WindowKind,
-    pub open: bool,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Window { window: WindowKind, open: bool },
+    NoteOn { note: u8, vel: u8 },
+    NoteOff { note: u8 },
+    Sustain(bool),
+    AllNotesOff,
+    AllSoundOff,
+    KeyDown(u16),
+    KeyUp(u16),
+    SongOpen { path: String, autoplay: bool },
+    SongPlay,
+    SongPause,
+    SongStop,
+    SongSeek { position_ms: u64 },
+    SongClose,
 }
 
 #[derive(Clone, Copy, Debug)]

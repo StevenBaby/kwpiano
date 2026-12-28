@@ -130,17 +130,23 @@ pub(super) fn viewport_info() -> Value {
 /// thread on the next logic() pass.
 static PENDING_UI: Mutex<Vec<Action>> = Mutex::new(Vec::new());
 
+pub(super) fn push_action(action: Action) {
+    if let Ok(mut g) = PENDING_UI.lock() {
+        g.push(action);
+    }
+    if let Some(ctx) = egui_ctx() {
+        ctx.request_repaint();
+    }
+}
+
 pub(super) fn push_ui_request(window: &str, open: bool) -> Value {
-    let Some(ctx) = egui_ctx() else {
+    if egui_ctx().is_none() {
         return json!({"error": "egui context not set"});
-    };
+    }
     let Some(kind) = WindowKind::parse(window) else {
         return json!({"error": format!("unknown window: {window} (settings|log|vst|prelude|nocturne)")});
     };
-    if let Ok(mut g) = PENDING_UI.lock() {
-        g.push(Action { window: kind, open });
-    }
-    ctx.request_repaint();
+    push_action(Action::Window { window: kind, open });
     json!({"ok": true, "window": kind.key(), "open": open})
 }
 

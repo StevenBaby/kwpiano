@@ -195,6 +195,8 @@ pub struct kwp {
     piano_note: Option<u8>,
     mouse_func: bool,
     mouse_sustain: bool,
+    /// Notes currently triggered through probe keyboard actions (vk -> note/channel).
+    probe_key_notes: std::collections::HashMap<u16, (u8, i8)>,
     /// Keycap clicked / dragged with the mouse (vk) – highlighted per key.
     mouse_layout_vk: Option<u16>,
     /// Per-vk glow for the on-screen computer keyboard (only pressed keys).
@@ -844,6 +846,7 @@ impl kwp {
             piano_note: None,
             mouse_func: false,
             mouse_sustain: false,
+            probe_key_notes: std::collections::HashMap::new(),
             mouse_layout_vk: None,
             key_heat: [0.0; 256],
             label_style: cfg

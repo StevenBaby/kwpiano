@@ -62,6 +62,35 @@
     </div>
   </section>
 
+  <section class="card wide play-card">
+    <div class="card-head"><h2 data-i18n="playDemo">演奏 / 演示</h2><span class="right" id="playStatus"></span></div>
+    <div class="play-layout">
+      <div class="keyboard-area">
+        <div class="kb-bar">
+          <span class="kbd-hint" data-i18n="kbHint">电脑键盘：A S D F G H J K · W E T Y U</span>
+        </div>
+        <div class="kb-bar">
+          <button onclick="shiftOctave(-1)" title="-1">−</button>
+          <span id="octLabel" class="oct-label">C4</span>
+          <button onclick="shiftOctave(1)" title="+1">+</button>
+          <button class="ghost" onclick="stopAllNotes()" data-i18n="stopAll">停止全部</button>
+        </div>
+        <div class="piano" id="piano"></div>
+      </div>
+      <div class="demo-area">
+        <h3 data-i18n="demoTune">演示曲目</h3>
+        <div class="view-row">
+          <select id="demoSelect"></select>
+          <button class="primary" id="demoPlayBtn" onclick="toggleDemo()">▶ 播放</button>
+        </div>
+        <div class="view-row">
+          <label class="chk"><span data-i18n="tempo">速度</span> <input id="demoTempo" type="number" min="40" max="220" value="100" style="width:66px"> BPM</label>
+        </div>
+        <div class="hint" data-i18n="demoHint">可按电脑键盘或点击琴键演奏；播放演示曲目时琴键会自动高亮。</div>
+      </div>
+    </div>
+  </section>
+
   <section class="card">
     <div class="card-head"><h2 data-i18n="uiMetrics">UI 指标</h2><span class="right" id="metricTime"></span></div>
     <div class="stats" id="stats">

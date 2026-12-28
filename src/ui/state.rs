@@ -32,6 +32,129 @@ impl kwp {
         });
     }
 
+    /// Apply generic probe input actions (MCP MIDI / computer-keyboard control).
+    pub(super) fn handle_probe_input(&mut self, action: crate::probe::Action) {
+        use crate::probe::Action;
+        match action {
+            Action::NoteOn { note, vel } => {
+                self.ui_note_on_src(note, vel.max(1), "MCP");
+            }
+            Action::NoteOff { note } => {
+                self.ui_note_off_src(note, "MCP");
+            }
+            Action::Sustain(on) => {
+                self.send(SynthMsg::Sustain(on));
+            }
+            Action::AllNotesOff => {
+                let keys: Vec<u16> = self.probe_key_notes.keys().copied().collect();
+                for vk in keys {
+                    if let Some((n, ch)) = self.probe_key_notes.remove(&vk) {
+                        self.ui_note_off_src_ch(n, "MCP keyboard", ch);
+                    }
+                }
+                self.send(SynthMsg::AllNotesOff);
+            }
+            Action::AllSoundOff => {
+                self.probe_key_notes.clear();
+                self.send(SynthMsg::AllSoundOff);
+            }
+            Action::KeyDown(vk) => self.probe_key_down(vk),
+            Action::KeyUp(vk) => self.probe_key_up(vk),
+            Action::SongOpen { path, autoplay } => {
+                let path = std::path::PathBuf::from(&path);
+                if let Some(parent) = path.parent() {
+                    crate::config::update(|c| {
+                        c.last_song_dir = Some(parent.to_string_lossy().to_string());
+                    });
+                }
+                if autoplay {
+                    self.song_play(&path);
+                } else if let Err(e) = crate::song::load_playback(&path, self.shared.clone()) {
+                    crate::log::log(format!("song: load failed: {e}"));
+                }
+            }
+            Action::SongPlay => {
+                if crate::song::is_paused() {
+                    let _ = crate::song::toggle_pause(&self.shared);
+                } else if !crate::song::is_playing()
+                    && let Some((path, _, _)) = crate::song::last_song()
+                {
+                    self.song_play(&path);
+                }
+            }
+            Action::SongPause => {
+                if crate::song::is_playing() && !crate::song::is_paused() {
+                    let _ = crate::song::toggle_pause(&self.shared);
+                }
+            }
+            Action::SongStop => {
+                crate::song::stop_playback(&self.shared);
+            }
+            Action::SongSeek { position_ms } => {
+                if let Err(e) = crate::song::seek_playback(position_ms as f64, &self.shared) {
+                    crate::log::log(format!("song: seek failed: {e}"));
+                }
+            }
+            Action::SongClose => {
+                crate::song::close_song(&self.shared);
+            }
+            Action::Window { .. } => {}
+        }
+    }
+
+    fn probe_key_down(&mut self, vk: u16) {
+        if self.probe_key_notes.contains_key(&vk) {
+            return;
+        }
+        if let Some(f) = self.keymap.func(vk) {
+            if f.kind == crate::keymap::FuncKind::Sustain {
+                self.send(SynthMsg::Sustain(true));
+            } else {
+                self.apply_key_func(f);
+            }
+            return;
+        }
+        let Some((off, ch)) = self.keymap.note_info(vk) else {
+            return;
+        };
+        let hand = ch as usize;
+        let mapped = if hand < 2 {
+            self.kbd.hand_channels()[hand].min(1) as usize
+        } else {
+            hand.min(1)
+        };
+        let ch_id = if mapped == 0 {
+            crate::synth::channel_notes::LEFT_HAND_CHANNEL
+        } else {
+            crate::synth::channel_notes::RIGHT_HAND_CHANNEL
+        };
+        let key_code = self.kbd.key_sig();
+        let key_semi = match key_code.rem_euclid(15) {
+            12 => 1,
+            13 => 11,
+            14 => 6,
+            v if v < 12 => v,
+            _ => 0,
+        };
+        let n = 60 + self.kbd.octave(mapped) * 12 + off + key_semi;
+        if !(NOTE_MIN as i32..=NOTE_MAX as i32).contains(&n) {
+            return;
+        }
+        let vel = self.kbd.velocity(mapped).clamp(1, 127) as u8;
+        self.probe_key_notes.insert(vk, (n as u8, ch_id));
+        self.ui_note_on_src_ch(n as u8, vel, "MCP keyboard", ch_id);
+    }
+
+    fn probe_key_up(&mut self, vk: u16) {
+        if let Some((n, ch)) = self.probe_key_notes.remove(&vk) {
+            self.ui_note_off_src_ch(n, "MCP keyboard", ch);
+        } else if let Some(f) = self.keymap.func(vk)
+            && f.kind == crate::keymap::FuncKind::Sustain
+        {
+            self.send(SynthMsg::Sustain(false));
+        }
+    }
+
     pub(super) fn ui_note_on_src(&mut self, note: u8, vel: u8, source: &str) {
         self.ui_note_on_src_ch(
             note,

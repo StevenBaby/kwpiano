@@ -38,7 +38,13 @@ const I18N = {
     restartConfirm:'确定重启 kwpiano？（当前窗口会关闭，新进程会自动启动）',
     restarting:'重启中，新 PID ', restartFailed:'重启失败: ',
     quitConfirm:'确定退出 kwpiano？', quitSent:'已发送退出请求', quitFailed:'退出失败: ',
-    noMetrics:'暂无指标', unknownError:'错误'
+    noMetrics:'暂无指标', unknownError:'错误',
+    playDemo:'演奏 / 演示',
+    kbHint:'电脑键盘：A S D F G H J K · W E T Y U',
+    stopAll:'停止全部',
+    demoTune:'演示曲目',
+    play:'播放', stop:'停止', tempo:'速度',
+    demoHint:'可按电脑键盘或点击琴键演奏；播放演示曲目时琴键会自动高亮。'
   },
   en: {
     pageTitle:'kwpiano MCP Dashboard',
@@ -62,7 +68,13 @@ const I18N = {
     restartConfirm:'Restart kwpiano? The current window will close and a new process will start.',
     restarting:'Restarting, new PID ', restartFailed:'Restart failed: ',
     quitConfirm:'Quit kwpiano?', quitSent:'Quit request sent', quitFailed:'Quit failed: ',
-    noMetrics:'No metrics', unknownError:'error'
+    noMetrics:'No metrics', unknownError:'error',
+    playDemo:'Play / Demo',
+    kbHint:'Computer keys: A S D F G H J K · W E T Y U',
+    stopAll:'Silence all',
+    demoTune:'Demo tunes',
+    play:'Play', stop:'Stop', tempo:'Tempo',
+    demoHint:'Play with your computer keyboard or click the piano keys; demo playback highlights keys automatically.'
   }
 };
 let lang = 'zh';
@@ -111,6 +123,8 @@ function applyLang() {
   cache.info = ''; cache.sections = ''; cache.scalars = ''; cache.viewports = '';
   cache.log = ''; cache.config = ''; cache.stats = {};
   initWinRows();
+  initDemoSelect();
+  updateDemoButton();
   if (lastMetrics) renderMetrics(lastMetrics);
   if (lastViewports) renderViewports(lastViewports);
   refreshLog(true);
@@ -316,9 +330,283 @@ async function quitApp() {
   catch (e) { toast(T('quitFailed') + e.message, true); }
 }
 
+// ---------- play / demo (MCP MIDI + computer keyboard + piano keyboard) ----------
+const PC_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+function midiToName(n) { return PC_NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1); }
+function nameToMidi(name) {
+  const m = String(name).trim().match(/^([A-Ga-g])([#b]?)(-?\d+)$/);
+  if (!m) return null;
+  const base = {C:0,D:2,E:4,F:5,G:7,A:9,B:11}[m[1].toUpperCase()];
+  if (base === undefined) return null;
+  const acc = m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0;
+  return (parseInt(m[3], 10) + 1) * 12 + base + acc;
+}
+const KB_MAP = {a:0,w:1,s:2,e:3,d:4,f:5,t:6,g:7,y:8,h:9,u:10,j:11,k:12,o:13,l:14};
+const KB_WHITE = {a:0,s:2,d:4,f:5,g:7,h:9,j:11,k:12,l:14};
+const DEMOS = [
+  {
+    id:'twinkle', title:{zh:'小星星', en:'Twinkle Twinkle'}, tempo:100,
+    notes:[
+      ['C4',1],['C4',1],['G4',1],['G4',1],['A4',1],['A4',1],['G4',2],
+      ['F4',1],['F4',1],['E4',1],['E4',1],['D4',1],['D4',1],['C4',2],
+      ['G4',1],['G4',1],['F4',1],['F4',1],['E4',1],['E4',1],['D4',2],
+      ['G4',1],['G4',1],['F4',1],['F4',1],['E4',1],['E4',1],['D4',2],
+      ['C4',1],['C4',1],['G4',1],['G4',1],['A4',1],['A4',1],['G4',2],
+      ['F4',1],['F4',1],['E4',1],['E4',1],['D4',1],['D4',1],['C4',2]
+    ]
+  },
+  {
+    id:'ode', title:{zh:'欢乐颂', en:'Ode to Joy'}, tempo:112,
+    notes:[
+      ['E4',1],['E4',1],['F4',1],['G4',1],['G4',1],['F4',1],['E4',1],['D4',1],
+      ['C4',1],['C4',1],['D4',1],['E4',1],['E4',1.5],['D4',0.5],['D4',2],
+      ['E4',1],['E4',1],['F4',1],['G4',1],['G4',1],['F4',1],['E4',1],['D4',1],
+      ['C4',1],['C4',1],['D4',1],['E4',1],['D4',1.5],['C4',0.5],['C4',2]
+    ]
+  },
+  {
+    id:'frere', title:{zh:'两只老虎', en:'Frère Jacques'}, tempo:108,
+    notes:[
+      ['C4',1],['D4',1],['E4',1],['C4',1],['C4',1],['D4',1],['E4',1],['C4',1],
+      ['E4',1],['F4',1],['G4',2],['E4',1],['F4',1],['G4',2],
+      ['G4',0.5],['A4',0.5],['G4',0.5],['F4',0.5],['E4',1],['C4',1],
+      ['G4',0.5],['A4',0.5],['G4',0.5],['F4',0.5],['E4',1],['C4',1],
+      ['C4',1],['G3',1],['C4',2],['C4',1],['G3',1],['C4',2]
+    ]
+  }
+];
+const WHITE_SEMIS = [0,2,4,5,7,9,11];
+const BLACK_DEFS = [[0,1],[1,3],[3,6],[4,8],[5,10]];
+let pianoOctave = 4;
+let demoRun = 0;
+let demoTimers = [];
+let demoPlaying = false;
+let midiQueue = Promise.resolve();
+const activeSources = new Map(); // note -> Set(source)
+const pointerNotes = new Map();   // pointerId -> note
+const heldKeys = new Map();       // keyId -> {note, src}
+
+function queueTool(name, args = {}) {
+  midiQueue = midiQueue.then(() => tool(name, args)).catch(err => { console.warn('MCP tool failed', name, err); });
+}
+function setPlayStatus(text) {
+  const el = $('#playStatus');
+  if (el) el.textContent = text || '';
+}
+function setPianoActive(note, on) {
+  document.querySelectorAll(`.pkey[data-note="${note}"]`).forEach(el => el.classList.toggle('active', on));
+}
+function noteOn(note, velocity, source) {
+  if (!(note >= 0 && note <= 127)) return;
+  let set = activeSources.get(note);
+  if (!set) { set = new Set(); activeSources.set(note, set); }
+  if (set.has(source)) return;
+  set.add(source);
+  if (set.size === 1) {
+    setPianoActive(note, true);
+    setPlayStatus(midiToName(note));
+    queueTool('midi_note_on', {note, velocity});
+  }
+}
+function noteOff(note, source) {
+  const set = activeSources.get(note);
+  if (!set) return;
+  set.delete(source);
+  if (set.size === 0) {
+    activeSources.delete(note);
+    setPianoActive(note, false);
+    queueTool('midi_note_off', {note});
+  }
+}
+function releaseAllActive() {
+  for (const [note, set] of [...activeSources.entries()]) {
+    for (const source of [...set]) noteOff(note, source);
+  }
+}
+function releaseKeyboard() {
+  for (const [id, rec] of [...heldKeys.entries()]) {
+    heldKeys.delete(id);
+    noteOff(rec.note, rec.src);
+  }
+  for (const [pid, note] of [...pointerNotes.entries()]) {
+    pointerNotes.delete(pid);
+    noteOff(note, 'ptr:' + pid);
+  }
+}
+function buildPiano() {
+  const piano = $('#piano');
+  if (!piano) return;
+  const base = 60 + (pianoOctave - 4) * 12;
+  let html = '';
+  for (let o = 0; o < 2; o++) {
+    for (const semi of WHITE_SEMIS) {
+      const n = base + o * 12 + semi;
+      html += `<div class="pkey white" data-note="${n}"><span class="pnote">${midiToName(n)}</span></div>`;
+    }
+  }
+  for (let o = 0; o < 2; o++) {
+    for (const [wi, semi] of BLACK_DEFS) {
+      const n = base + o * 12 + semi;
+      const idx = o * 7 + wi + 1;
+      const left = (idx * 100) / 14;
+      html += `<div class="pkey black" data-note="${n}" style="left:calc(${left}% - 2.2%)"></div>`;
+    }
+  }
+  piano.innerHTML = html;
+  const oct = $('#octLabel');
+  if (oct) oct.textContent = midiToName(base);
+  for (const note of activeSources.keys()) setPianoActive(note, true);
+}
+function shiftOctave(delta) {
+  releaseAllActive();
+  releaseKeyboard();
+  pianoOctave = Math.max(2, Math.min(6, pianoOctave + delta));
+  buildPiano();
+}
+function stopAllNotes() {
+  demoRun++;
+  clearDemoTimers();
+  demoPlaying = false;
+  updateDemoButton();
+  releaseKeyboard();
+  for (const [note, set] of [...activeSources.entries()]) {
+    for (const source of [...set]) noteOff(note, source);
+  }
+  queueTool('midi_stop', {});
+  setPlayStatus('');
+}
+function clearDemoTimers() {
+  demoTimers.forEach(clearTimeout);
+  demoTimers = [];
+}
+function demoTitle(d) { return (d.title && (d.title[lang] || d.title.en)) || d.id; }
+function initDemoSelect() {
+  const sel = $('#demoSelect');
+  if (!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = DEMOS.map(d => `<option value="${d.id}">${esc(demoTitle(d))}</option>`).join('');
+  if (cur && DEMOS.some(d => d.id === cur)) sel.value = cur;
+}
+function updateDemoButton() {
+  const btn = $('#demoPlayBtn');
+  if (!btn) return;
+  btn.textContent = demoPlaying ? '⏹ ' + T('stop') : '▶ ' + T('play');
+}
+function stopDemo() {
+  demoRun++;
+  clearDemoTimers();
+  for (const [note, set] of [...activeSources.entries()]) {
+    for (const source of [...set]) {
+      if (source.startsWith('demo:')) noteOff(note, source);
+    }
+  }
+  demoPlaying = false;
+  updateDemoButton();
+}
+function toggleDemo() {
+  if (demoPlaying) stopDemo(); else playDemo();
+}
+function playDemo() {
+  stopDemo();
+  const run = demoRun;
+  const sel = $('#demoSelect');
+  const demo = DEMOS.find(d => d.id === (sel && sel.value)) || DEMOS[0];
+  const bpm = Math.max(40, Math.min(220, parseInt(($('#demoTempo') || {}).value || demo.tempo, 10) || demo.tempo));
+  const beat = 60000 / bpm;
+  const events = [];
+  let t = 0;
+  for (const [name, beats] of demo.notes) {
+    const dur = beats * beat;
+    if (name) events.push({name, start: t, dur});
+    t += dur;
+  }
+  demoPlaying = true;
+  updateDemoButton();
+  setPlayStatus(demoTitle(demo));
+  queueTool('midi_stop', {});
+  midiQueue = midiQueue.then(() => {
+    if (run !== demoRun) return;
+    events.forEach((ev, idx) => {
+      const note = nameToMidi(ev.name);
+      if (note === null) return;
+      const src = 'demo:' + idx;
+      demoTimers.push(setTimeout(() => { if (run === demoRun) noteOn(note, 100, src); }, ev.start));
+      demoTimers.push(setTimeout(() => { if (run === demoRun) noteOff(note, src); }, ev.start + ev.dur));
+    });
+    demoTimers.push(setTimeout(() => {
+      if (run !== demoRun) return;
+      demoPlaying = false;
+      updateDemoButton();
+    }, t + 40));
+  }).catch(() => {});
+}
+function initPlayPanel() {
+  initDemoSelect();
+  updateDemoButton();
+  buildPiano();
+  const sel = $('#demoSelect');
+  if (sel) sel.addEventListener('change', () => {
+    const demo = DEMOS.find(d => d.id === sel.value);
+    const tempo = $('#demoTempo');
+    if (demo && tempo) tempo.value = demo.tempo;
+  });
+  const tempo = $('#demoTempo');
+  if (tempo) tempo.value = DEMOS[0].tempo;
+  const piano = $('#piano');
+  if (piano) {
+    piano.addEventListener('pointerdown', e => {
+      const el = e.target.closest('.pkey');
+      if (!el) return;
+      e.preventDefault();
+      const note = parseInt(el.dataset.note, 10);
+      const pid = e.pointerId;
+      try { el.setPointerCapture(pid); } catch {}
+      pointerNotes.set(pid, note);
+      noteOn(note, 100, 'ptr:' + pid);
+    });
+    const endPointer = e => {
+      const pid = e.pointerId;
+      const note = pointerNotes.get(pid);
+      if (note !== undefined) {
+        pointerNotes.delete(pid);
+        noteOff(note, 'ptr:' + pid);
+      }
+    };
+    piano.addEventListener('pointerup', endPointer);
+    piano.addEventListener('pointercancel', endPointer);
+    piano.addEventListener('lostpointercapture', endPointer);
+  }
+  window.addEventListener('keydown', e => {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = (e.target && e.target.tagName ? e.target.tagName : '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) return;
+    const key = e.key.toLowerCase();
+    const semi = KB_MAP[key];
+    if (semi === undefined) return;
+    const id = e.code || key;
+    if (heldKeys.has(id)) return;
+    e.preventDefault();
+    const note = 60 + (pianoOctave - 4) * 12 + semi;
+    const src = 'kb:' + id;
+    heldKeys.set(id, {note, src});
+    noteOn(note, 100, src);
+  });
+  window.addEventListener('keyup', e => {
+    const id = e.code || e.key.toLowerCase();
+    const rec = heldKeys.get(id);
+    if (!rec) return;
+    heldKeys.delete(id);
+    noteOff(rec.note, rec.src);
+  });
+  window.addEventListener('blur', () => {
+    releaseKeyboard();
+  });
+}
+
 initTheme();
 initLang();
 initWinRows();
+initPlayPanel();
 $('#configDetails').addEventListener('toggle', () => { if ($('#configDetails').open) refreshConfig(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#auto').checked) refreshAll(); });
 refreshAll();
