@@ -107,7 +107,7 @@ pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: efra
         }
     });
     ui.label(
-        egui::RichText::new(endpoint_url)
+        egui::RichText::new(&endpoint_url)
             .size(10.5)
             .monospace()
             .color(dim),
@@ -120,5 +120,47 @@ pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: efra
         .size(10.5)
         .color(dim),
     );
+    ui.add_space(6.0);
+    let docs_index_url = format!("http://{link_host}:{port}/api/docs/index");
+    let prompt = if zh {
+        format!(
+            "请通过 MCP 控制 kwpiano。\n\n先读取文档索引：\n{docs_index_url}\n\n按索引获取所需文档并调用工具，操作后用状态工具验证结果。"
+        )
+    } else {
+        format!(
+            "Please control kwpiano via MCP.\n\nStart with the documentation index:\n{docs_index_url}\n\nUse the index to fetch the docs you need and call the tools; verify results with state tools."
+        )
+    };
+    ui.label(
+        egui::RichText::new(pick("大模型提示词", "LLM prompt"))
+            .size(11.0)
+            .color(dim),
+    );
+    egui::Frame::new()
+        .fill(ui.style().visuals.extreme_bg_color)
+        .corner_radius(6.0)
+        .inner_margin(8.0)
+        .show(ui, |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&prompt)
+                        .size(11.0)
+                        .color(ui.style().visuals.text_color()),
+                )
+                .wrap(),
+            );
+            ui.add_space(4.0);
+            if ui
+                .small_button(pick("复制提示词", "Copy prompt"))
+                .on_hover_text(pick(
+                    "复制到剪贴板，粘贴给 Claude / ChatGPT / Hermes 等支持 MCP 的客户端",
+                    "Copy to clipboard and paste into an MCP-capable client such as Claude / ChatGPT / Hermes",
+                ))
+                .clicked()
+            {
+                ui.ctx().copy_text(prompt.clone());
+                crate::log::log("mcp: copied LLM prompt");
+            }
+        });
     ui.add_space(10.0);
 }

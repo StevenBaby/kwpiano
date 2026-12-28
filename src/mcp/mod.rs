@@ -11,6 +11,7 @@
 
 mod api;
 mod dashboard;
+mod docs;
 mod log;
 mod metrics;
 mod screenshot;

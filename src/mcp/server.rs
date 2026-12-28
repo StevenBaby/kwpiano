@@ -106,6 +106,23 @@ fn serve_conn(stream: std::net::TcpStream) {
                 "application/json",
                 super::api::api_info_json().to_string(),
             ),
+            "/api/docs" => (200, "text/markdown; charset=utf-8", super::docs::guide()),
+            "/api/docs/index" => (
+                200,
+                "application/json",
+                super::docs::index_json().to_string(),
+            ),
+            other if other.starts_with("/api/docs/section/") => {
+                let key = &other["/api/docs/section/".len()..];
+                match super::docs::section_markdown(key) {
+                    Some(text) => (200, "text/markdown; charset=utf-8", text),
+                    None => (
+                        404,
+                        "application/json",
+                        r#"{"error":"unknown docs section"}"#.to_string(),
+                    ),
+                }
+            }
             "/api/metrics" => (
                 200,
                 "application/json",
