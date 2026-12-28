@@ -91,6 +91,15 @@ struct VstLoadJob {
     rx: std::sync::mpsc::Receiver<Result<Arc<VstHandle>, String>>,
 }
 
+struct VstStateApplyJob {
+    path: PathBuf,
+    started: Instant,
+    bytes: usize,
+    switch_source: bool,
+    favorite_id: Option<String>,
+    rx: std::sync::mpsc::Receiver<Result<(), String>>,
+}
+
 #[allow(non_camel_case_types)]
 pub struct kwp {
     shared: Arc<SynthShared>,
@@ -257,6 +266,7 @@ pub struct kwp {
     vst_plugins: Vec<VstEntry>,
     vst_scan_rx: Option<std::sync::mpsc::Receiver<Vec<VstEntry>>>,
     vst_load: Option<VstLoadJob>,
+    vst_state_apply: Option<VstStateApplyJob>,
     vst_scanning: bool,
     vst_scanned: bool,
     vst_error: Option<String>,
@@ -892,6 +902,7 @@ impl kwp {
             vst_plugins: Vec::new(),
             vst_scan_rx: None,
             vst_load: None,
+            vst_state_apply: None,
             vst_scanning: false,
             vst_scanned: false,
             vst_error: None,

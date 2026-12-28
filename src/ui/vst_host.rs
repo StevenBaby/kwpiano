@@ -223,6 +223,10 @@ impl kwp {
     /// any) keeps playing until the new one is ready; [`Self::poll_vst_load`]
     /// swaps it in on the UI thread.
     pub(super) fn load_vst_path(&mut self, path: &Path, switch_source: bool) {
+        if self.vst_state_apply.is_some() {
+            crate::log::log("vst: state switch already in progress; ignoring load request");
+            return;
+        }
         if self.try_switch_state_in_place(path, None, switch_source) {
             return;
         }
@@ -241,6 +245,10 @@ impl kwp {
         favorite_id: &str,
         switch_source: bool,
     ) {
+        if self.vst_state_apply.is_some() {
+            crate::log::log("vst: state switch already in progress; ignoring favourite request");
+            return;
+        }
         if self.try_switch_state_in_place(path, Some(favorite_id), switch_source) {
             return;
         }
@@ -253,10 +261,33 @@ impl kwp {
         );
     }
 
-    /// Reuse the currently loaded instance when its path matches, applying the
-    /// target favourite/base state in place. Needed for plug-ins like Keyscape
-    /// whose Spectrasonics engine cannot initialise a second/reloaded instance
-    /// in one process (the new instance stays silent while the old one works).
+    /// Complete an in-place state switch (sync or async) on the UI side.
+    fn finish_vst_state_switch(
+        &mut self,
+        path: &Path,
+        favorite_id: Option<&str>,
+        switch_source: bool,
+    ) {
+        self.shared.vst.panic();
+        self.vst_active_favorite = favorite_id.map(str::to_string);
+        self.vst_fresh_protected = false;
+        self.vst_dirty = false;
+        self.vst_last_autosave = Instant::now();
+        crate::config::update(|c| {
+            c.vst_active_favorite = self.vst_active_favorite.clone();
+        });
+        self.record_vst_recent(path, favorite_id);
+        if switch_source && !self.source_vst {
+            self.set_source(SoundSource::Vst);
+        }
+        self.shared.resync_sustain();
+    }
+
+    /// Reuse the currently loaded instance when its path matches.
+    /// State is applied asynchronously on the plug-in's own editor/loader
+    /// thread: Kontakt deadlocks if setState is called from the UI thread,
+    /// and Keyscape/Omnisphere/Trilian (Spectrasonics) also work through this
+    /// path (verified ~130-380 ms) without reloading a second instance.
     fn try_switch_state_in_place(
         &mut self,
         path: &Path,
@@ -291,47 +322,46 @@ impl kwp {
                 }
             }
         };
-        if let Some(blob) = blob {
-            match inst.apply_state_blob(&blob) {
-                Ok(()) => crate::log::log(format!(
-                    "vst: applied {} state in place for {} ({} bytes)",
-                    if favorite_id.is_some() {
-                        "favourite"
-                    } else {
-                        "base"
-                    },
-                    inst.name(),
-                    blob.len()
-                )),
-                Err(e) => {
-                    crate::log::log(format!(
-                        "vst: failed to apply state in place for {}: {e}",
-                        inst.name()
-                    ));
-                    self.vst_error = Some(e);
-                    return true;
-                }
+        let Some(blob) = blob else {
+            if favorite_id.is_some() {
+                crate::log::log(format!(
+                    "vst: no saved blob for favourite {} yet; keeping current sound state",
+                    favorite_id.unwrap_or("")
+                ));
             }
-        } else if favorite_id.is_some() {
+            self.finish_vst_state_switch(path, favorite_id, switch_source);
+            return true;
+        };
+        let state_label = if favorite_id.is_some() {
+            "favourite"
+        } else {
+            "base"
+        };
+        // Try all plug-ins through the plug-in's own editor/loader thread
+        // (asynchronously), so the UI thread never blocks on setState.
+        let bytes = blob.len();
+        if let Some(rx) = inst.apply_state_blob_async(blob) {
             crate::log::log(format!(
-                "vst: no saved blob for favourite {} yet; keeping current sound state",
-                favorite_id.unwrap_or("")
+                "vst: applying {state_label} state on plug-in thread for {} ({bytes} bytes)",
+                inst.name()
             ));
+            self.vst_state_apply = Some(VstStateApplyJob {
+                path: path.to_path_buf(),
+                started: Instant::now(),
+                bytes,
+                switch_source,
+                favorite_id: favorite_id.map(str::to_string),
+                rx,
+            });
+            self.vst_dirty = false;
+            self.vst_last_autosave = Instant::now();
+            return true;
         }
-        self.shared.vst.panic();
-        self.vst_active_favorite = favorite_id.map(str::to_string);
-        self.vst_fresh_protected = false;
-        self.vst_dirty = false;
-        self.vst_last_autosave = Instant::now();
-        crate::config::update(|c| {
-            c.vst_active_favorite = self.vst_active_favorite.clone();
-        });
-        self.record_vst_recent(path, favorite_id);
-        if switch_source && !self.source_vst {
-            self.set_source(SoundSource::Vst);
-        }
-        self.shared.resync_sustain();
-        true
+        crate::log::log(format!(
+            "vst: no plug-in thread available for in-place state switch on {}; reloading",
+            inst.name()
+        ));
+        false
     }
 
     fn start_vst_load(
@@ -767,6 +797,60 @@ impl kwp {
                 self.vst_error = Some("plug-in loader thread exited unexpectedly".to_string());
             }
         }
+    }
+
+    /// Non-blocking poll for an asynchronous in-place state switch.
+    pub(super) fn poll_vst_state_apply(&mut self, ctx: &egui::Context) {
+        let msg = match self.vst_state_apply.as_ref() {
+            Some(job) => match job.rx.try_recv() {
+                Ok(res) => Some(res),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(30));
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.vst_state_apply = None;
+                    self.vst_error =
+                        Some("plug-in state apply thread exited unexpectedly".to_string());
+                    ctx.request_repaint();
+                    return;
+                }
+            },
+            None => return,
+        };
+        let Some(res) = msg else {
+            return;
+        };
+        let job = self.vst_state_apply.take().expect("vst state apply job");
+        let elapsed_ms = job.started.elapsed().as_secs_f64() * 1000.0;
+        match res {
+            Ok(()) => {
+                crate::log::log(format!(
+                    "vst: applied {} state in place via plug-in thread ({} bytes, {:.0} ms)",
+                    if job.favorite_id.is_some() {
+                        "favourite"
+                    } else {
+                        "base"
+                    },
+                    job.bytes,
+                    elapsed_ms
+                ));
+                self.vst_error = None;
+                self.finish_vst_state_switch(
+                    &job.path,
+                    job.favorite_id.as_deref(),
+                    job.switch_source,
+                );
+            }
+            Err(e) => {
+                crate::log::log(format!(
+                    "vst: plug-in thread state apply failed after {:.0} ms: {e}",
+                    elapsed_ms
+                ));
+                self.vst_error = Some(e);
+            }
+        }
+        ctx.request_repaint();
     }
 
     fn finish_vst_load(
@@ -1295,6 +1379,7 @@ impl kwp {
     /// window events, parameter-edit service and sample-rate changes.
     pub(super) fn poll_vst_runtime(&mut self, ctx: &egui::Context) {
         self.poll_vst_load(ctx);
+        self.poll_vst_state_apply(ctx);
         // Scan worker result (initial list, then incremental vendor updates).
         let mut latest: Option<Vec<VstEntry>> = None;
         let mut disconnected = false;

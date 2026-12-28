@@ -12,6 +12,36 @@ enum VstLoadPick {
     Favorite(PathBuf, String),
 }
 
+/// Build a display row for a plug-in path that is not in the scan list (for
+/// example a VST picked directly with Browse…).
+fn vst_entry_from_path(path: &std::path::Path) -> Option<VstEntry> {
+    let format = crate::vst::detect_format(path).ok()?;
+    let name = path.file_stem()?.to_string_lossy().trim().to_string();
+    if name.is_empty() {
+        return None;
+    }
+    Some(VstEntry {
+        name,
+        vendor: String::new(),
+        path: path.to_path_buf(),
+        format,
+        kind: crate::vst::VstKind::Unknown,
+    })
+}
+
+fn lookup_vst_entry<'a>(
+    path: &std::path::Path,
+    by_key: &std::collections::HashMap<String, &'a VstEntry>,
+    fallback: &'a [VstEntry],
+) -> Option<&'a VstEntry> {
+    let pk = crate::vst::path_key(path);
+    by_key.get(&pk).copied().or_else(|| {
+        fallback
+            .iter()
+            .find(|e| crate::vst::path_key(&e.path) == pk)
+    })
+}
+
 fn vst_plain_row(e: &VstEntry) -> VstListRow<'_> {
     VstListRow {
         entry: e,
@@ -819,6 +849,7 @@ impl kwp {
                             }
                             ui.add_space(2.0);
                             let badge_w = vst_badge_width(ui);
+                            let mut fallback_entries: Vec<VstEntry> = Vec::new();
                             let mut groups: Vec<(
                                 Option<String>,
                                 String,
@@ -838,13 +869,38 @@ impl kwp {
                                     for e in &visible {
                                         by_key.insert(crate::vst::path_key(&e.path), *e);
                                     }
+                                    // Recent/Favorite entries may point at plug-ins
+                                    // loaded with Browse… that are outside the scanned
+                                    // folders, so they are absent from `visible`.
+                                    let fallback_paths: Vec<&PathBuf> =
+                                        if self.vst_group == VstGroup::Recent {
+                                            self.vst_recent.iter().map(|r| &r.path).collect()
+                                        } else {
+                                            self.vst_favorites.iter().map(|f| &f.path).collect()
+                                        };
+                                    for path in fallback_paths {
+                                        let pk = crate::vst::path_key(path);
+                                        if by_key.contains_key(&pk)
+                                            || fallback_entries
+                                                .iter()
+                                                .any(|e| crate::vst::path_key(&e.path) == pk)
+                                        {
+                                            continue;
+                                        }
+                                        let entry = self
+                                            .vst_plugins
+                                            .iter()
+                                            .find(|e| crate::vst::path_key(&e.path) == pk)
+                                            .cloned()
+                                            .or_else(|| vst_entry_from_path(path));
+                                        if let Some(e) = entry {
+                                            fallback_entries.push(e);
+                                        }
+                                    }
                                     let mut listed: Vec<VstListRow> = Vec::new();
                                     if self.vst_group == VstGroup::Recent {
                                         for r in &self.vst_recent {
-                                            let Some(e) = by_key
-                                                .get(&crate::vst::path_key(&r.path))
-                                                .copied()
-                                            else {
+                                            let Some(e) = lookup_vst_entry(&r.path, &by_key, &fallback_entries) else {
                                                 continue;
                                             };
                                             let fav_id = r.favorite_id.clone().filter(|id| {
@@ -870,10 +926,7 @@ impl kwp {
                                         }
                                     } else {
                                         for f in &self.vst_favorites {
-                                            let Some(e) = by_key
-                                                .get(&crate::vst::path_key(&f.path))
-                                                .copied()
-                                            else {
+                                            let Some(e) = lookup_vst_entry(&f.path, &by_key, &fallback_entries) else {
                                                 continue;
                                             };
                                             let display_name = match f

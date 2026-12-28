@@ -77,6 +77,10 @@ enum EditorCmd {
     Open,
     Close,
     Raise,
+    ApplyState {
+        blob: Vec<u8>,
+        done: std::sync::mpsc::Sender<Result<(), String>>,
+    },
 }
 
 #[derive(Default)]
@@ -94,10 +98,16 @@ struct EditorHost {
 }
 
 impl EditorHost {
-    fn send(&self, cmd: EditorCmd) {
+    fn send_cmd(&self, cmd: EditorCmd) -> bool {
         if let Ok(tx) = self.tx.lock() {
-            let _ = tx.send(cmd);
+            tx.send(cmd).is_ok()
+        } else {
+            false
         }
+    }
+
+    fn send(&self, cmd: EditorCmd) {
+        let _ = self.send_cmd(cmd);
     }
 
     fn is_open(&self) -> bool {
@@ -306,6 +316,23 @@ impl VstHandle {
             VstInner::Vst3(v) => v.apply_state_blob(blob),
             VstInner::Vst2(v) => v.load_state(blob),
             VstInner::Vst2_32(v) => v.load_state(blob),
+        }
+    }
+
+    /// Apply a state blob asynchronously on the plug-in's editor/loader thread.
+    /// Some plug-ins (e.g. Kontakt) block forever when setState/setComponentState
+    /// is called from the UI thread, while they accept it on the thread that
+    /// loaded the plug-in.
+    pub fn apply_state_blob_async(
+        &self,
+        blob: Vec<u8>,
+    ) -> Option<std::sync::mpsc::Receiver<Result<(), String>>> {
+        let editor = self.editor.as_ref()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        if editor.send_cmd(EditorCmd::ApplyState { blob, done: tx }) {
+            Some(rx)
+        } else {
+            None
         }
     }
 
@@ -644,6 +671,14 @@ fn try_open_editor_host(
     }
 }
 
+fn apply_state_inner(inner: &VstInner, blob: &[u8]) -> Result<(), String> {
+    match inner {
+        VstInner::Vst3(v) => v.apply_state_blob(blob),
+        VstInner::Vst2(v) => v.load_state(blob),
+        VstInner::Vst2_32(v) => v.load_state(blob),
+    }
+}
+
 /// Editor-host loop running on the plug-in's loader thread. Keeps the thread
 /// that created the plug-in alive, creates/destroys its editor window on that
 /// thread (essential for many VST3 GUIs), pumps its Win32 message queue and
@@ -698,6 +733,10 @@ fn run_editor_host(
                     state.open.store(false, Ordering::Release);
                     state.in_front.store(false, Ordering::Release);
                 }
+                Ok(EditorCmd::ApplyState { blob, done }) => {
+                    let res = apply_state_inner(&inner, &blob);
+                    let _ = done.send(res);
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     disconnected = true;
@@ -737,6 +776,10 @@ fn run_editor_host(
                     }
                 }
                 Ok(EditorCmd::Close) => {}
+                Ok(EditorCmd::ApplyState { blob, done }) => {
+                    let res = apply_state_inner(&inner, &blob);
+                    let _ = done.send(res);
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
