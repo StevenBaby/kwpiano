@@ -11,7 +11,7 @@ exclude = ["lib/asio"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 
 [features]
 default = ["serde"]
@@ -55,13 +55,13 @@ pollster = "1"
 
 [profile.release]
 lto = "thin"
-# 4 parallel codegen units (instead of 1) cuts release compile/link time
-# noticeably; thin LTO still spans all units.
-codegen-units = 4
+# Keep 1 codegen unit: multi-unit builds made ThreeBodyTech VST3 plug-ins
+# crash with an access violation while restoring their saved state.
+codegen-units = 1
 strip = true
 
-# Fast local iteration: release-level optimization without LTO and with parallel
-# codegen + incremental compilation. Use `cargo fast` or `build.ps1 -Fast`.
+# Fast local iteration: release-level optimization without LTO, parallel
+# codegen (16 units) + incremental compilation. Use `cargo fast` or `build.ps1 -Fast`.
 [profile.fast]
 inherits = "release"
 lto = false
