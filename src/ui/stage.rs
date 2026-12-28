@@ -84,7 +84,15 @@ impl kwp {
 
         // ---- left: tuning at the very top, big last note + Hz, then
         // LAST NOTE label and velocity on the bottom row.
-        let (a4_hz, temperament) = self.shared.tuning();
+        // The built-in engine follows the configured A4/temperament. VST and
+        // GS sound sources have their own fixed tuning, so the top-left info
+        // shows defaults for them instead of misleading custom values.
+        let builtin_engine = self.source() == SoundSource::Synth;
+        let (a4_hz, temperament) = if builtin_engine {
+            self.shared.tuning()
+        } else {
+            (440.0, crate::synth::Temperament::Equal)
+        };
         let tune_txt = format!(
             "A4={:.1}Hz · {}",
             a4_hz,
@@ -108,7 +116,14 @@ impl kwp {
             p.text(
                 Pos2::new(lx + gw + 10.0 * s, top + 44.0 * s),
                 Align2::LEFT_BOTTOM,
-                format!("{:.2} Hz", self.shared.note_freq(note)),
+                format!(
+                    "{:.2} Hz",
+                    if builtin_engine {
+                        self.shared.note_freq(note)
+                    } else {
+                        crate::synth::Temperament::Equal.freq_hz(440.0, note)
+                    }
+                ),
                 FontId::monospace(11.5 * s),
                 pal.dim,
             );
