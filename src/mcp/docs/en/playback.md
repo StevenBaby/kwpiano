@@ -1,0 +1,17 @@
+## Song playback (FPM / MIDI) & transport (`playback`)
+
+kwpiano plays songs through its own transport for `.fpm` (FreePiano) and `.mid/.midi`. Relative paths resolve against the song folder (usually `dist/song/`); absolute paths are accepted.
+
+Tools:
+- `song_open {path, autoplay?: true}`: open and (by default) play; FPM loads embedded keymap, setting groups, left/right channels, Sustain, etc.
+- `song_play` / `song_pause` / `song_stop`: play, pause, stop.
+- `song_seek {position_ms}`, `song_loop {on}`, `song_speed {rate}` (0.25–4.0).
+- `song_status`: returns `playing/paused/title/position_ms/duration_ms/path/loop/speed/is_fpm/meta`; `meta` has FPM title/author/instrument/comment.
+- `song_close`: stop and close the current song.
+- `song_record_start` / `song_record_stop {path?, title?}` / `song_record_status`: capture performance and save as `.fpm`.
+- `song_meta_get` / `song_meta_set {title?, author?, instrument?, comment?}` / `song_meta_save` / `song_meta_save_as {path}`: read/edit/save FPM metadata; `song_meta_set` only changes memory — call `song_meta_save` (or `song_meta_save_as`) to persist.
+
+Notes:
+- For multi-track MIDI songs, note tracks are assigned by order: first note-bearing track → left hand channel 0, second → right hand channel 1. Reorder tracks in the MIDI file to control hand colors.
+- FPM can embed keymap, Sustain, setting groups and left/right channel colors; during playback the on-screen computer-keyboard keycaps and piano keys highlight together.
+- `song_open` defaults to `autoplay:true` and runs on the UI thread.

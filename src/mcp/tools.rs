@@ -960,11 +960,12 @@ pub(super) fn tool_defs() -> Value {
     if let Some(list) = defs.as_array_mut() {
         list.push(json!({
             "name": "docs_get",
-            "description": "Get the LLM-facing kwpiano MCP guide (Markdown). Omit section for the full guide, or pass a section key such as overview/playback/keyboard/midi_synth/settings_ui/export/vst/keymap_channels_logs/examples.",
+            "description": "Get the LLM-facing kwpiano MCP guide (Markdown) in English or Chinese. Omit section for the full guide, or pass a section key such as overview/playback/keyboard/midi_synth/settings_ui/export/vst/keymap_channels_logs/examples. lang defaults to zh; pass lang=en for English.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "section": {"type": "string", "description": "Optional section key or title substring"}
+                    "section": {"type": "string", "description": "Optional section key or title substring"},
+                    "lang": {"type": "string", "enum": ["en", "zh"], "default": "zh", "description": "Documentation language (en or zh)"}
                 },
                 "additionalProperties": false
             }
@@ -1291,7 +1292,10 @@ fn schedule_events(mut events: Vec<(u64, u8, u32, Action)>, gen_id: u64) {
 
 pub(super) fn call_tool(name: &str, args: &Value) -> Value {
     match name {
-        "docs_get" => super::docs::docs_get_json(args.get("section").and_then(|v| v.as_str())),
+        "docs_get" => super::docs::docs_get_json(
+            args.get("section").and_then(|v| v.as_str()),
+            args.get("lang").and_then(|v| v.as_str()),
+        ),
         "ui_metrics" => super::metrics::api_metrics_json(),
         "config_get" => super::api::config_json(),
         "config_set" => {

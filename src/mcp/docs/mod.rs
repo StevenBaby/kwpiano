@@ -1,65 +1,155 @@
 //! Documentation exposed to LLMs/agents over MCP
 //! (`initialize.instructions`, `docs_get`, `resources/list|read`, `/api/docs`).
 //!
-//! All documentation prose lives in Markdown files next to this module
-//! (`header.md`, `instructions.md`, and one file per section). The binary embeds
-//! them with `include_str!` so the exe stays self-contained.
+//! All documentation prose lives in Markdown files next to this module:
+//! `zh/*.md` (Chinese), `en/*.md` (English), plus `instructions.md` for MCP
+//! `initialize.instructions`. The binary embeds them with `include_str!` so
+//! the exe stays self-contained.
 
 use serde_json::{Value, json};
 
 pub(super) const GUIDE_URI: &str = "kwpiano://docs/guide";
 pub(super) const INDEX_URI: &str = "kwpiano://docs/index";
+pub(super) const GUIDE_EN_URI: &str = "kwpiano://docs/en/guide";
+pub(super) const INDEX_EN_URI: &str = "kwpiano://docs/en/index";
 
 const INSTRUCTIONS: &str = include_str!("instructions.md");
-const HEADER: &str = include_str!("header.md");
 
-const SECTIONS: &[(&str, &str)] = &[
-    ("overview", include_str!("overview.md")),
-    ("playback", include_str!("playback.md")),
-    ("keyboard", include_str!("keyboard.md")),
-    ("midi_synth", include_str!("midi_synth.md")),
-    ("settings_ui", include_str!("settings_ui.md")),
-    ("export", include_str!("export.md")),
-    ("vst", include_str!("vst.md")),
+const HEADER_ZH: &str = include_str!("zh/header.md");
+const SECTIONS_ZH: &[(&str, &str)] = &[
+    ("overview", include_str!("zh/overview.md")),
+    ("playback", include_str!("zh/playback.md")),
+    ("keyboard", include_str!("zh/keyboard.md")),
+    ("midi_synth", include_str!("zh/midi_synth.md")),
+    ("settings_ui", include_str!("zh/settings_ui.md")),
+    ("export", include_str!("zh/export.md")),
+    ("vst", include_str!("zh/vst.md")),
     (
         "keymap_channels_logs",
-        include_str!("keymap_channels_logs.md"),
+        include_str!("zh/keymap_channels_logs.md"),
     ),
-    ("examples", include_str!("examples.md")),
+    ("examples", include_str!("zh/examples.md")),
 ];
+
+const HEADER_EN: &str = include_str!("en/header.md");
+const SECTIONS_EN: &[(&str, &str)] = &[
+    ("overview", include_str!("en/overview.md")),
+    ("playback", include_str!("en/playback.md")),
+    ("keyboard", include_str!("en/keyboard.md")),
+    ("midi_synth", include_str!("en/midi_synth.md")),
+    ("settings_ui", include_str!("en/settings_ui.md")),
+    ("export", include_str!("en/export.md")),
+    ("vst", include_str!("en/vst.md")),
+    (
+        "keymap_channels_logs",
+        include_str!("en/keymap_channels_logs.md"),
+    ),
+    ("examples", include_str!("en/examples.md")),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DocsLang {
+    Zh,
+    En,
+}
+
+impl DocsLang {
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            DocsLang::Zh => "zh",
+            DocsLang::En => "en",
+        }
+    }
+
+    pub(super) fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "zh" | "cn" | "chinese" => Some(DocsLang::Zh),
+            "en" | "english" => Some(DocsLang::En),
+            _ => None,
+        }
+    }
+}
+
+fn header(lang: DocsLang) -> &'static str {
+    match lang {
+        DocsLang::Zh => HEADER_ZH,
+        DocsLang::En => HEADER_EN,
+    }
+}
+
+fn sections(lang: DocsLang) -> &'static [(&'static str, &'static str)] {
+    match lang {
+        DocsLang::Zh => SECTIONS_ZH,
+        DocsLang::En => SECTIONS_EN,
+    }
+}
+
+fn guide_uri(lang: DocsLang) -> &'static str {
+    match lang {
+        DocsLang::Zh => GUIDE_URI,
+        DocsLang::En => GUIDE_EN_URI,
+    }
+}
+
+fn index_uri(lang: DocsLang) -> &'static str {
+    match lang {
+        DocsLang::Zh => INDEX_URI,
+        DocsLang::En => INDEX_EN_URI,
+    }
+}
+
+fn section_resource_uri(lang: DocsLang, key: &str) -> String {
+    match lang {
+        DocsLang::Zh => format!("kwpiano://docs/section/{key}"),
+        DocsLang::En => format!("kwpiano://docs/en/section/{key}"),
+    }
+}
+
+fn http_prefix(lang: DocsLang) -> &'static str {
+    match lang {
+        DocsLang::Zh => "/api/docs",
+        DocsLang::En => "/api/docs/en",
+    }
+}
 
 pub(super) fn initialize_instructions() -> &'static str {
     INSTRUCTIONS.trim()
 }
 
-pub(super) fn resources_json() -> Value {
+fn resource_entry(lang: DocsLang) -> Vec<Value> {
     let mut resources = vec![
         json!({
-            "uri": INDEX_URI,
-            "name": "kwpiano MCP docs index",
+            "uri": index_uri(lang),
+            "name": format!("kwpiano MCP docs index ({})", lang.key()),
             "description": "JSON index of endpoint, guide, sections and fetch hints for LLMs/agents.",
             "mimeType": "application/json"
         }),
         json!({
-            "uri": GUIDE_URI,
-            "name": "kwpiano MCP guide",
+            "uri": guide_uri(lang),
+            "name": format!("kwpiano MCP guide ({})", lang.key()),
             "description": "Full LLM-oriented guide (Markdown): transport, computer-keyboard performance, MIDI/synth, settings, export, VST, workflows and examples.",
             "mimeType": "text/markdown"
         }),
     ];
-    for (key, body) in SECTIONS {
+    for (key, body) in sections(lang) {
         resources.push(json!({
-            "uri": section_resource_uri(key),
-            "name": format!("kwpiano docs section: {key}"),
+            "uri": section_resource_uri(lang, key),
+            "name": format!("kwpiano docs section ({}, {key})", lang.key()),
             "description": section_title(body),
             "mimeType": "text/markdown"
         }));
     }
+    resources
+}
+
+pub(super) fn resources_json() -> Value {
+    let mut resources = resource_entry(DocsLang::En);
+    resources.extend(resource_entry(DocsLang::Zh));
     json!({ "resources": resources })
 }
 
 pub(super) fn resource_mime(uri: &str) -> &'static str {
-    if uri == INDEX_URI {
+    if uri == INDEX_URI || uri == INDEX_EN_URI {
         "application/json"
     } else {
         "text/markdown"
@@ -68,23 +158,28 @@ pub(super) fn resource_mime(uri: &str) -> &'static str {
 
 pub(super) fn resource_text(uri: &str) -> Option<String> {
     if uri == INDEX_URI {
-        return Some(index_json().to_string());
+        return Some(index_json_for(DocsLang::Zh).to_string());
+    }
+    if uri == INDEX_EN_URI {
+        return Some(index_json_for(DocsLang::En).to_string());
     }
     if uri == GUIDE_URI {
-        return Some(guide());
+        return Some(guide_for(DocsLang::Zh));
+    }
+    if uri == GUIDE_EN_URI {
+        return Some(guide_for(DocsLang::En));
+    }
+    if let Some(key) = uri.strip_prefix("kwpiano://docs/en/section/") {
+        return section_markdown_for(DocsLang::En, key);
     }
     if let Some(key) = uri.strip_prefix("kwpiano://docs/section/") {
-        return section_markdown(key);
+        return section_markdown_for(DocsLang::Zh, key);
     }
     None
 }
 
-fn section_resource_uri(key: &str) -> String {
-    format!("kwpiano://docs/section/{key}")
-}
-
-pub(super) fn section_markdown(key: &str) -> Option<String> {
-    SECTIONS
+pub(super) fn section_markdown_for(lang: DocsLang, key: &str) -> Option<String> {
+    sections(lang)
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(key.trim()))
         .map(|(_, body)| format!("{}\n", body.trim_end()))
@@ -126,24 +221,47 @@ fn with_token(url: &str, token: &str) -> String {
     }
 }
 
-pub(super) fn index_json() -> Value {
+fn section_title(body: &str) -> &str {
+    let heading = body
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('#')
+        .trim();
+    heading.split(" (`").next().unwrap_or(heading).trim()
+}
+
+pub(super) fn index_json_for(lang: DocsLang) -> Value {
     let base = docs_base_url();
     let token = docs_token();
     let endpoint = with_token(&format!("{base}/mcp"), &token);
-    let sections: Vec<Value> = SECTIONS
+    let prefix = http_prefix(lang);
+    let sections: Vec<Value> = sections(lang)
         .iter()
         .map(|(key, body)| {
+            let mut get_args = serde_json::Map::new();
+            get_args.insert("section".to_string(), json!(key));
+            if lang == DocsLang::En {
+                get_args.insert("lang".to_string(), json!("en"));
+            }
             json!({
                 "key": key,
                 "title": section_title(body),
-                "resource": section_resource_uri(key),
-                "url": with_token(&format!("{base}/api/docs/section/{key}"), &token),
-                "docs_get": {"section": key},
+                "resource": section_resource_uri(lang, key),
+                "url": with_token(&format!("{base}{prefix}/section/{key}"), &token),
+                "docs_get": Value::Object(get_args),
             })
         })
         .collect();
+    let other = if lang == DocsLang::En {
+        DocsLang::Zh
+    } else {
+        DocsLang::En
+    };
+    let other_prefix = http_prefix(other);
     json!({
         "name": "kwpiano MCP documentation index",
+        "language": lang.key(),
         "description": "Start here; fetch the guide or sections you need, discover tool schemas via tools/list, then call tools/call and verify with state tools.",
         "endpoint": endpoint,
         "transport": "MCP JSON-RPC 2.0 over HTTP",
@@ -157,14 +275,23 @@ pub(super) fn index_json() -> Value {
         },
         "info_url": with_token(&format!("{base}/api/info"), &token),
         "docs": {
-            "index_resource": INDEX_URI,
-            "index_url": with_token(&format!("{base}/api/docs/index"), &token),
-            "guide_resource": GUIDE_URI,
-            "guide_url": with_token(&format!("{base}/api/docs"), &token),
-            "section_url_template": with_token(&format!("{base}/api/docs/section/{{key}}"), &token),
+            "lang": lang.key(),
+            "index_resource": index_uri(lang),
+            "index_url": with_token(&format!("{base}{prefix}/index"), &token),
+            "guide_resource": guide_uri(lang),
+            "guide_url": with_token(&format!("{base}{prefix}"), &token),
+            "section_url_template": with_token(&format!("{base}{prefix}/section/{{key}}"), &token),
             "read_resource": "resources/read {\"uri\": \"<resource>\"}",
-            "docs_tool": "docs_get {\"section\": \"<key>\"} (omit section for full guide)",
-            "unlisted_section": "kwpiano://docs/section/<key>"
+            "docs_tool": "docs_get {\"section\": \"<key>\", \"lang\": \"en\"} (omit section for full guide; lang=zh for Chinese)",
+            "other_language": {
+                "lang": other.key(),
+                "index_resource": index_uri(other),
+                "index_url": with_token(&format!("{base}{other_prefix}/index"), &token),
+                "guide_resource": guide_uri(other),
+                "guide_url": with_token(&format!("{base}{other_prefix}"), &token),
+                "section_url_template": with_token(&format!("{base}{other_prefix}/section/{{key}}"), &token),
+                "docs_get_lang": other.key(),
+            }
         },
         "quick_start": [
             "Read this index, then fetch the full guide or relevant sections.",
@@ -178,41 +305,44 @@ pub(super) fn index_json() -> Value {
     })
 }
 
-pub(super) fn guide() -> String {
-    let mut out = String::from(HEADER.trim_end());
+pub(super) fn guide_for(lang: DocsLang) -> String {
+    let mut out = String::from(header(lang).trim_end());
     out.push_str("\n\n");
-    for (_, body) in SECTIONS {
+    for (_, body) in sections(lang) {
         out.push_str(body.trim_end());
         out.push_str("\n\n");
     }
     out
 }
 
-fn section_title(body: &str) -> &str {
-    let heading = body
-        .lines()
-        .next()
-        .unwrap_or("")
-        .trim_start_matches('#')
-        .trim();
-    heading.split(" (`").next().unwrap_or(heading).trim()
-}
-
-pub(super) fn docs_get_json(section: Option<&str>) -> Value {
-    let keys: Vec<&str> = SECTIONS.iter().map(|(key, _)| *key).collect();
+pub(super) fn docs_get_json(section: Option<&str>, lang: Option<&str>) -> Value {
+    let lang = match lang {
+        None | Some("") => DocsLang::Zh,
+        Some(raw) => match DocsLang::parse(raw) {
+            Some(l) => l,
+            None => {
+                return json!({
+                    "error": format!("unknown docs language: {raw}"),
+                    "languages": ["en", "zh"],
+                });
+            }
+        },
+    };
+    let keys: Vec<&str> = sections(lang).iter().map(|(key, _)| *key).collect();
     let markdown = match section {
-        None | Some("") | Some("*") | Some("all") => guide(),
+        None | Some("") | Some("*") | Some("all") => guide_for(lang),
         Some(name) => {
             let needle = name.trim().to_ascii_lowercase();
-            match SECTIONS.iter().find(|(key, body)| {
+            match sections(lang).iter().find(|(key, body)| {
                 key.eq_ignore_ascii_case(&needle)
                     || section_title(body).to_ascii_lowercase().contains(&needle)
             }) {
-                Some((key, _)) => section_markdown(key).unwrap_or_default(),
+                Some((key, _)) => section_markdown_for(lang, key).unwrap_or_default(),
                 None => {
                     return json!({
                         "error": format!("unknown docs section: {name}"),
                         "sections": keys,
+                        "lang": lang.key(),
                     });
                 }
             }
@@ -220,7 +350,8 @@ pub(super) fn docs_get_json(section: Option<&str>) -> Value {
     };
     json!({
         "ok": true,
-        "uri": GUIDE_URI,
+        "lang": lang.key(),
+        "uri": guide_uri(lang),
         "sections": keys,
         "markdown": markdown,
     })

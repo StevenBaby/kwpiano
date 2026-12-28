@@ -63,6 +63,22 @@ pub(super) fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
+fn docs_lang_setting(query: &str) -> super::docs::DocsLang {
+    if query_param(query, "lang").is_some_and(|v| v.eq_ignore_ascii_case("en")) {
+        super::docs::DocsLang::En
+    } else {
+        super::docs::DocsLang::Zh
+    }
+}
+
+fn docs_lang(route: &str, query: &str) -> super::docs::DocsLang {
+    if route.starts_with("/api/docs/en") {
+        super::docs::DocsLang::En
+    } else {
+        docs_lang_setting(query)
+    }
+}
+
 fn serve_conn(stream: std::net::TcpStream) {
     let Ok(mut out) = stream.try_clone() else {
         return;
@@ -157,15 +173,35 @@ fn serve_conn(stream: std::net::TcpStream) {
                 "application/json",
                 super::api::api_info_json().to_string(),
             ),
-            "/api/docs" => (200, "text/markdown; charset=utf-8", super::docs::guide()),
-            "/api/docs/index" => (
-                200,
-                "application/json",
-                super::docs::index_json().to_string(),
-            ),
-            other if other.starts_with("/api/docs/section/") => {
-                let key = &other["/api/docs/section/".len()..];
-                match super::docs::section_markdown(key) {
+            "/api/docs" | "/api/docs/en" => {
+                let lang = docs_lang(route, query);
+                (
+                    200,
+                    "text/markdown; charset=utf-8",
+                    super::docs::guide_for(lang),
+                )
+            }
+            "/api/docs/index" | "/api/docs/en/index" => {
+                let lang = docs_lang(route, query);
+                (
+                    200,
+                    "application/json",
+                    super::docs::index_json_for(lang).to_string(),
+                )
+            }
+            other
+                if other.starts_with("/api/docs/section/")
+                    || other.starts_with("/api/docs/en/section/") =>
+            {
+                let (lang, key) = if let Some(key) = other.strip_prefix("/api/docs/en/section/") {
+                    (super::docs::DocsLang::En, key)
+                } else {
+                    (
+                        docs_lang_setting(query),
+                        &other["/api/docs/section/".len()..],
+                    )
+                };
+                match super::docs::section_markdown_for(lang, key) {
                     Some(text) => (200, "text/markdown; charset=utf-8", text),
                     None => (
                         404,
