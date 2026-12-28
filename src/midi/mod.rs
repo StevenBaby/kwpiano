@@ -42,6 +42,16 @@ pub fn set_midi_input_channel(ch: u8) {
     MIDI_INPUT_CHANNEL.store(ch.min(16), Ordering::Relaxed);
 }
 
+/// Enumerate MIDI input ports (WinMM) for UI / MCP selectors.
+pub fn list_input_ports() -> Result<Vec<PortInfo>, String> {
+    target::list_ports()
+}
+
+/// Enumerate MIDI output ports (WinMM) for UI / MCP selectors.
+pub fn list_output_ports() -> Result<Vec<PortInfo>, String> {
+    output::list_output_ports()
+}
+
 pub fn midi_input_channel_filter() -> u8 {
     MIDI_INPUT_CHANNEL.load(Ordering::Relaxed)
 }

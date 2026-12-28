@@ -14,12 +14,12 @@ pub(super) fn set_ctx(ctx: &eframe::egui::Context) {
     let _ = EGUI_CTX.set(ctx.clone());
 }
 
-fn egui_ctx() -> Option<&'static eframe::egui::Context> {
+pub(super) fn egui_ctx() -> Option<&'static eframe::egui::Context> {
     EGUI_CTX.get()
 }
 
 /// Map a friendly window name to its egui viewport id.
-fn viewport_id_for(window: &str) -> Option<eframe::egui::ViewportId> {
+pub(super) fn viewport_id_for(window: &str) -> Option<eframe::egui::ViewportId> {
     use eframe::egui::ViewportId;
     match window {
         "main" | "root" => Some(ViewportId::ROOT),
@@ -38,7 +38,7 @@ fn viewport_id_for(window: &str) -> Option<eframe::egui::ViewportId> {
 static CURRENT_VIEWPORTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static PUBLISHED_VIEWPORTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-fn viewport_is_open(name: &str) -> bool {
+pub(super) fn viewport_is_open(name: &str) -> bool {
     let key = match name {
         "terminal" => "log",
         "song" => "song-meta",
@@ -81,6 +81,34 @@ pub(super) fn viewport_cmd(window: &str, cmd: &str) -> Value {
     ctx.request_repaint();
     ctx.request_repaint_of(id);
     json!({"ok": true, "window": window, "cmd": cmd})
+}
+
+pub(super) fn fullscreen(window: &str, on: Option<bool>) -> Value {
+    use eframe::egui::ViewportCommand;
+    let Some(ctx) = egui_ctx() else {
+        return json!({"error": "egui context not set"});
+    };
+    let Some(id) = viewport_id_for(window) else {
+        return json!({"error": format!("unknown window: {window} (main|settings|log|export|vst|song|prelude|nocturne)")});
+    };
+    if !matches!(window, "main" | "root") && !viewport_is_open(window) {
+        return json!({"error": format!("window not open: {window}")});
+    }
+    let current = ctx
+        .viewport_for(id, |v| v.input.viewport().fullscreen)
+        .unwrap_or(false);
+    let target = on.unwrap_or(!current);
+    ctx.send_viewport_cmd_to(
+        id,
+        if target {
+            ViewportCommand::Fullscreen(true)
+        } else {
+            ViewportCommand::Fullscreen(false)
+        },
+    );
+    ctx.request_repaint_of(id);
+    ctx.request_repaint();
+    json!({"ok": true, "window": window, "fullscreen": target})
 }
 
 pub(super) fn viewport_info() -> Value {

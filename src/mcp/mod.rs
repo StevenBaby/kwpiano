@@ -13,6 +13,7 @@ mod api;
 mod dashboard;
 mod log;
 mod metrics;
+mod screenshot;
 mod server;
 mod settings;
 mod tools;

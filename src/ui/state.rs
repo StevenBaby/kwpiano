@@ -32,6 +32,25 @@ impl kwp {
         });
     }
 
+    /// Switch light/dark theme from an external (MCP) action, remembering it in config.
+    pub(super) fn apply_probe_theme(&mut self, ctx: &egui::Context, dark: bool) {
+        let changed = self.dark != dark;
+        self.dark = dark;
+        ctx.set_theme(if dark {
+            egui::ThemePreference::Dark
+        } else {
+            egui::ThemePreference::Light
+        });
+        crate::config::update(|c| c.theme = Some(if dark { "dark" } else { "light" }.to_string()));
+        if changed {
+            crate::log::log(format!(
+                "theme: set {} (MCP)",
+                if dark { "dark" } else { "light" }
+            ));
+        }
+        ctx.request_repaint();
+    }
+
     /// Apply generic probe input actions (MCP MIDI / computer-keyboard control).
     pub(super) fn handle_probe_input(&mut self, action: crate::probe::Action) {
         use crate::probe::Action;
@@ -98,7 +117,12 @@ impl kwp {
             Action::SongClose => {
                 crate::song::close_song(&self.shared);
             }
-            Action::Window { .. } => {}
+            Action::Window { .. }
+            | Action::ThemeSet { .. }
+            | Action::ThemeToggle
+            | Action::MidiRefresh
+            | Action::SettingsApply { .. }
+            | Action::KeyboardApply { .. } => {}
         }
     }
 

@@ -204,3 +204,12 @@ pub(super) fn midi_key_code(tonic: &str, minor: bool) -> Option<i32> {
         .find(|(name, _)| name.eq_ignore_ascii_case(tonic))
         .map(|(_, c)| *c)
 }
+
+/// Effective UI language key ("zh" or "en") for a stored preference.
+pub(crate) fn effective_language_key(pref: Option<&str>) -> &'static str {
+    let lp = pref.and_then(LangPref::from_key).unwrap_or_default();
+    match lp.resolve() {
+        UiLang::Zh => "zh",
+        UiLang::En => "en",
+    }
+}

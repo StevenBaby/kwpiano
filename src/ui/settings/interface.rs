@@ -1,8 +1,29 @@
 use super::super::*;
 
+/// Last completed background adapter list (for MCP settings_get, read-only).
+static GPU_ADAPTERS_CACHE: std::sync::Mutex<Option<Vec<(String, bool)>>> =
+    std::sync::Mutex::new(None);
+/// True while the DX12 adapter enumeration worker is running.
+static GPU_PROBE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// CPU-side adapter list gathered off the UI thread (empty until ready).
+pub(crate) fn gpu_adapters() -> Vec<(String, bool)> {
+    GPU_ADAPTERS_CACHE
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or_default()
+}
+
+/// True while the background GPU detection thread is running.
+pub(crate) fn gpu_probe_active() -> bool {
+    GPU_PROBE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 impl kwp {
-    /// Poll/trigger the background DX12 adapter enumeration. Returns true while
-    /// a probe is still in flight.
+    /// Poll/trigger the background DX12 adapter enumeration. Never blocks the
+    /// UI thread: the worker is started once (ideally right after the first
+    /// frame) and polled with `try_recv`. Returns true while a probe is in flight.
     pub(crate) fn poll_gpu_cache(&mut self, ctx: &egui::Context) -> bool {
         if self.gpu_cache.is_some() {
             return false;
@@ -10,10 +31,16 @@ impl kwp {
         if let Some(rx) = &self.gpu_probe_rx {
             match rx.try_recv() {
                 Ok(list) => {
+                    if let Ok(mut g) = GPU_ADAPTERS_CACHE.lock() {
+                        *g = Some(list.clone());
+                    }
                     self.gpu_cache = Some(list);
                     self.gpu_probe_rx = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if let Ok(mut g) = GPU_ADAPTERS_CACHE.lock() {
+                        *g = Some(Vec::new());
+                    }
                     self.gpu_cache = Some(Vec::new());
                     self.gpu_probe_rx = None;
                 }
@@ -23,12 +50,33 @@ impl kwp {
         if self.gpu_cache.is_none() && self.gpu_probe_rx.is_none() {
             let (tx, rx) = std::sync::mpsc::channel();
             let ctx = ctx.clone();
-            std::thread::spawn(move || {
-                let list = super::super::enumerate_gpu_adapters();
-                let _ = tx.send(list);
-                ctx.request_repaint();
-            });
-            self.gpu_probe_rx = Some(rx);
+            GPU_PROBE_ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
+            crate::log::log("gpu: background DX12 adapter detection started");
+            let spawn = std::thread::Builder::new()
+                .name("kwpiano-gpu-probe".to_string())
+                .spawn(move || {
+                    let t = std::time::Instant::now();
+                    let list = std::panic::catch_unwind(super::super::enumerate_gpu_adapters)
+                        .unwrap_or_else(|_| {
+                            crate::log::log("gpu: adapter detection panicked");
+                            Vec::new()
+                        });
+                    crate::log::log(format!(
+                        "gpu: background DX12 adapter detection finished in {:.1} ms ({} adapter(s))",
+                        t.elapsed().as_secs_f64() * 1000.0,
+                        list.len()
+                    ));
+                    GPU_PROBE_ACTIVE.store(false, std::sync::atomic::Ordering::Relaxed);
+                    let _ = tx.send(list);
+                    ctx.request_repaint();
+                });
+            if spawn.is_ok() {
+                self.gpu_probe_rx = Some(rx);
+            } else {
+                GPU_PROBE_ACTIVE.store(false, std::sync::atomic::Ordering::Relaxed);
+                self.gpu_cache = Some(Vec::new());
+                crate::log::log("gpu: failed to spawn adapter detection thread");
+            }
         }
         self.gpu_probe_rx.is_some()
     }

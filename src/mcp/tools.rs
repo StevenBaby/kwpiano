@@ -87,7 +87,7 @@ fn parse_note_list(v: &Value) -> Option<Vec<u8>> {
 }
 
 pub(super) fn tool_defs() -> Value {
-    json!([
+    let mut defs = json!([
         {
             "name": "ui_metrics",
             "description": "Last frame's UI measurements: window logical size, pixels_per_point, the content scale s (window_w/1240), and the rects of the main sections (header, stage, layout, piano, footer...).",
@@ -326,6 +326,51 @@ pub(super) fn tool_defs() -> Value {
             "description": "Stop and close the current song.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         },
+    ]);
+    let tail = json!([
+        {
+            "name": "theme_set",
+            "description": "Set kwpiano UI theme to dark or light.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "theme": {"type": "string", "enum": ["dark", "light"]}
+                },
+                "required": ["theme"]
+            }
+        },
+        {
+            "name": "theme_toggle",
+            "description": "Toggle kwpiano UI theme between dark and light.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "theme_status",
+            "description": "Show the current kwpiano UI theme (dark or light).",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "screenshot",
+            "description": "Capture an in-app window (egui viewport) to a PNG file and return its path/size. Works in the background without focusing or activating the window (hidden/occluded windows are rendered on demand). `window`: main (default), settings, log, export, vst, song, prelude, nocturne. Optional `path` (absolute, or relative to the screenshots folder).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": {"type": "string", "default": "main"},
+                    "path": {"type": "string"}
+                }
+            }
+        },
+        {
+            "name": "fullscreen",
+            "description": "Control fullscreen for an app window (default main). Pass `on: true` to enter fullscreen, `on: false` to exit, or omit `on` to toggle.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": {"type": "string", "default": "main"},
+                    "on": {"type": "boolean"}
+                }
+            }
+        },
         {
             "name": "metrics_push",
             "description": "Agent → UI: record a named measurement the UI should expose (e.g. an expected size) — stored under scalars, for later comparison.",
@@ -335,7 +380,385 @@ pub(super) fn tool_defs() -> Value {
                 "required": ["name", "value"]
             }
         }
-    ])
+    ]);
+    let extra3 = json!([
+        {
+            "name": "keyboard_get",
+            "description": "Complete live keyboard state: keygroups (current/count/list/clipboard), layout (layout kind/panel visibility/keymap/keymap list/piano view/label styles), and keyboard properties (qwerty/background/hotkeys/hand channels/sustain/decay/key signature/octaves/velocities).",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "keyboard_groups_list",
+            "description": "List keyboard setting groups (1-based indices), current active group, count, max, and clipboard presence.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "keyboard_group_select",
+            "description": "Switch the active keyboard setting group (1-based index).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"group": {"type": "integer", "minimum": 1, "maximum": 16}},
+                "required": ["group"]
+            }
+        },
+        {
+            "name": "keyboard_group_update",
+            "description": "Update a keyboard setting group (default: current). Fields: octaves [left,right], velocities [left,right], key_signature (e.g. C, F#, Bb), or key_sig (0-14).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "group": {"type": "integer", "minimum": 1, "maximum": 16},
+                    "octaves": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+                    "velocities": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 127}, "minItems": 2, "maxItems": 2},
+                    "key_signature": {"type": "string"},
+                    "key_sig": {"type": "integer", "minimum": 0, "maximum": 14}
+                }
+            }
+        },
+        {
+            "name": "keyboard_group_op",
+            "description": "Keygroup operation on the current group: add, insert, delete, clear, reset (restore defaults), copy, paste.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"op": {"type": "string", "enum": ["add", "insert", "delete", "clear", "reset", "copy", "paste"]}},
+                "required": ["op"]
+            }
+        },
+        {
+            "name": "keyboard_layout_set",
+            "description": "Change keyboard layout settings live: layout (full104/compact61/none), show_panel (bool), keymap (name), reload_keymaps (bool), show_piano (bool), piano_view (flat/3d/none), key_label_style, active_note_style, chord_display_style.",
+            "inputSchema": {"type": "object", "additionalProperties": true}
+        },
+        {
+            "name": "keyboard_props_set",
+            "description": "Change keyboard properties live: qwerty, background_play, block_system_hotkeys, sustain_latch, sustain_blink, hand_channels [left,right] (0/1), octave_left/octave_right, velocity_left/velocity_right, active_note_decay, active_chord_decay, key_signature, key_label_style, active_note_style, chord_display_style.",
+            "inputSchema": {"type": "object", "additionalProperties": true}
+        }
+    ]);
+    if let (Some(list), Some(more)) = (defs.as_array_mut(), extra3.as_array()) {
+        list.extend(more.iter().cloned());
+    }
+    if let (Some(list), Some(more)) = (defs.as_array_mut(), tail.as_array()) {
+        list.extend(more.iter().cloned());
+    }
+    let extra = json!([
+        {
+            "name": "settings_get",
+            "description": "Full settings snapshot: persisted config, effective language, MIDI ports/current selection, GPU adapters (async), sound/MIDI/UI option lists, and supported settings_set keys.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "settings_set",
+            "description": "Apply one or more settings live (applies to the UI/main thread and is persisted). Flat object or {\"patch\": {...}}. Keys: language, theme, dark, volume, reverb, sound_source, builtin_engine, preset, nocturne_preset, vst_path, vst_favorite, midi_input, midi_output, midi_input_channel, midi_output_channel, log_midi_in, log_midi_out, context_menu_terminal, auto_play_on_open, show_save_button, show_save_as_button, qwerty, block_system_hotkeys, background_play, show_splash, close_to_tray, show_tray_icon, allow_multiple_instances, sustain_blink, active_note_decay, active_chord_decay, show_log, graphics_quality, render_gpu, keyboard_layout, show_layout, keymap, piano_view, show_piano, key_label_style, active_note_style, chord_display_style, key_signature, octave_left, octave_right, velocity_left, velocity_right, sustain_latch, engine_a4, engine_temperament, loop_playback, playback_speed, last_song_dir, audio_api, wasapi_mode, audio_device. See settings_get.options for allowed values.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": true
+            }
+        },
+        {
+            "name": "language_set",
+            "description": "Set UI language preference (system / zh / en) and apply it immediately.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"language": {"type": "string", "enum": ["system", "zh", "en"]}},
+                "required": ["language"]
+            }
+        },
+        {
+            "name": "language_status",
+            "description": "Show current UI language preference and effective language.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        }
+    ]);
+    let extra2 = json!([
+        {
+            "name": "midi_list",
+            "description": "List available MIDI input/output devices plus the current input/output selection and channel filters.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "midi_select",
+            "description": "Select MIDI input and/or output device by name, id, index, or \"none\". Use midi_list to discover ports.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": {"type": ["string", "null"]},
+                    "output": {"type": ["string", "null"]}
+                }
+            }
+        },
+        {
+            "name": "midi_channel",
+            "description": "Set MIDI channel filters. input: 0 = all, 1-16; output: 1-16 (display numbering).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": {"type": "integer", "minimum": 0, "maximum": 16},
+                    "output": {"type": "integer", "minimum": 1, "maximum": 16}
+                }
+            }
+        },
+        {
+            "name": "midi_refresh",
+            "description": "Rescan MIDI devices asynchronously (does not block the UI).",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "sound_list",
+            "description": "List sound sources, built-in engines, Prelude/Nocturne presets, and current/configured VST plus VST favourites/recent entries.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "sound_set",
+            "description": "Choose the sound/timbre live: source (synth/gs/vst), builtin engine (prelude/nocturne), Prelude preset, Nocturne preset, VST path or VST favourite id/name, and optional volume/reverb.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source": {"type": "string", "enum": ["synth", "gs", "vst"]},
+                    "engine": {"type": "string", "enum": ["prelude", "nocturne"]},
+                    "preset": {"type": "string"},
+                    "nocturne_preset": {"type": "string"},
+                    "vst_path": {"type": "string"},
+                    "vst_favorite": {"type": "string"},
+                    "volume": {"type": "number", "minimum": 0, "maximum": 1},
+                    "reverb": {"type": "number", "minimum": 0, "maximum": 2}
+                }
+            }
+        }
+    ]);
+    if let (Some(list), Some(more)) = (defs.as_array_mut(), extra.as_array()) {
+        list.extend(more.iter().cloned());
+    }
+    if let (Some(list), Some(more)) = (defs.as_array_mut(), extra2.as_array()) {
+        list.extend(more.iter().cloned());
+    }
+    defs
+}
+
+const SETTINGS_KEYS: &[&str] = &[
+    "language",
+    "theme",
+    "dark",
+    "volume",
+    "reverb",
+    "sound_source",
+    "builtin_engine",
+    "preset",
+    "nocturne_preset",
+    "vst_path",
+    "vst_favorite",
+    "midi_input",
+    "midi_output",
+    "midi_input_channel",
+    "midi_output_channel",
+    "log_midi_in",
+    "log_midi_out",
+    "context_menu_terminal",
+    "auto_play_on_open",
+    "show_save_button",
+    "show_save_as_button",
+    "qwerty",
+    "block_system_hotkeys",
+    "background_play",
+    "show_splash",
+    "close_to_tray",
+    "show_tray_icon",
+    "allow_multiple_instances",
+    "sustain_blink",
+    "active_note_decay",
+    "active_chord_decay",
+    "show_log",
+    "graphics_quality",
+    "render_gpu",
+    "keyboard_layout",
+    "show_layout",
+    "keymap",
+    "piano_view",
+    "show_piano",
+    "key_label_style",
+    "active_note_style",
+    "chord_display_style",
+    "key_signature",
+    "octave_left",
+    "octave_right",
+    "velocity_left",
+    "velocity_right",
+    "hand_channels",
+    "sustain_latch",
+    "reload_keymaps",
+    "engine_a4",
+    "engine_temperament",
+    "loop_playback",
+    "playback_speed",
+    "last_song_dir",
+    "audio_api",
+    "wasapi_mode",
+    "audio_device",
+];
+
+fn queue_settings_patch(patch: serde_json::Map<String, Value>) -> Value {
+    let keys: Vec<String> = patch.keys().cloned().collect();
+    let patch_val = Value::Object(patch);
+    super::viewport::push_action(Action::SettingsApply {
+        patch: patch_val.to_string(),
+    });
+    json!({"ok": true, "queued": true, "keys": keys})
+}
+
+fn midi_ports_json() -> Value {
+    let cfg = crate::config::load();
+    let inputs = match crate::midi::list_input_ports() {
+        Ok(list) => Value::Array(
+            list.iter()
+                .enumerate()
+                .map(|(i, p)| json!({"index": i, "name": p.name, "id": p.id}))
+                .collect(),
+        ),
+        Err(e) => json!({"error": e}),
+    };
+    let outputs = match crate::midi::list_output_ports() {
+        Ok(list) => Value::Array(
+            list.iter()
+                .enumerate()
+                .map(|(i, p)| json!({"index": i, "name": p.name, "id": p.id}))
+                .collect(),
+        ),
+        Err(e) => json!({"error": e}),
+    };
+    json!({
+        "inputs": inputs,
+        "outputs": outputs,
+        "input_configured": cfg.midi_input,
+        "output_configured": cfg.midi_output,
+        "input_channel": cfg.midi_input_channel.unwrap_or(0),
+        "output_channel": cfg.midi_output_channel.unwrap_or(0) + 1,
+    })
+}
+
+fn sound_options_json() -> Value {
+    let prelude: Vec<Value> = crate::synth::Preset::ALL
+        .iter()
+        .map(|p| json!({"key": p.key(), "label": p.label()}))
+        .collect();
+    let nocturne: Vec<Value> = crate::synth::NocturnePreset::ALL
+        .iter()
+        .map(|p| json!({"key": p.key()}))
+        .collect();
+    let temperaments: Vec<Value> = crate::synth::Temperament::ALL
+        .iter()
+        .map(|t| json!({"key": t.key()}))
+        .collect();
+    json!({
+        "sources": ["synth", "gs", "vst"],
+        "builtin_engines": ["prelude", "nocturne"],
+        "prelude_presets": prelude,
+        "nocturne_presets": nocturne,
+        "temperaments": temperaments,
+    })
+}
+
+fn settings_get_json() -> Value {
+    let cfg = crate::config::load();
+    let config_val = serde_json::to_value(&cfg).unwrap_or_else(|_| json!({}));
+    let gpu: Vec<Value> = crate::ui::gpu_adapters()
+        .iter()
+        .map(|(name, discrete)| json!({"name": name, "discrete": discrete}))
+        .collect();
+    json!({
+        "effective_language": crate::ui::effective_language_key(cfg.language.as_deref()),
+        "config": config_val,
+        "midi": midi_ports_json(),
+        "gpu": {
+            "adapters": gpu,
+            "detecting": crate::ui::gpu_probe_active(),
+        },
+        "options": {
+            "languages": ["system", "zh", "en"],
+            "themes": ["dark", "light"],
+            "sound_sources": ["synth", "gs", "vst"],
+            "builtin_engines": ["prelude", "nocturne"],
+            "prelude_presets": crate::synth::Preset::ALL.iter().map(|p| json!({"key": p.key(), "label": p.label()})).collect::<Vec<_>>(),
+            "nocturne_presets": crate::synth::NocturnePreset::ALL.iter().map(|p| json!({"key": p.key()})).collect::<Vec<_>>(),
+            "temperaments": crate::synth::Temperament::ALL.iter().map(|t| json!({"key": t.key()})).collect::<Vec<_>>(),
+            "key_signatures": ["C", "G", "D", "A", "E", "B", "F#", "C#", "Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F"],
+            "graphics_quality": ["high", "medium", "low"],
+            "keyboard_layout": ["full104", "compact61", "none"],
+            "piano_view": ["flat", "3d", "none"],
+            "key_label_style": ["name", "number", "fixed_number", "syllable", "fixed_syllable"],
+            "chord_display_style": ["name", "degree"],
+            "audio_api": ["WASAPI", "ASIO"],
+            "wasapi_mode": ["shared", "exclusive"],
+        },
+        "supported_settings_keys": SETTINGS_KEYS,
+    })
+}
+
+fn language_status_json() -> Value {
+    let cfg = crate::config::load();
+    let pref = cfg.language.clone().unwrap_or_else(|| "system".to_string());
+    json!({
+        "preference": pref,
+        "effective": crate::ui::effective_language_key(cfg.language.as_deref()),
+        "options": ["system", "zh", "en"],
+    })
+}
+
+fn sound_list_json() -> Value {
+    let cfg = crate::config::load();
+    json!({
+        "current": {
+            "source": cfg.sound_source.clone().unwrap_or_else(|| "synth".to_string()),
+            "builtin_engine": cfg.builtin_engine.clone().unwrap_or_else(|| "nocturne".to_string()),
+            "preset": cfg.preset,
+            "nocturne_preset": cfg.nocturne_preset,
+            "vst_plugin": cfg.vst_plugin,
+            "volume": cfg.volume.unwrap_or(0.82),
+            "reverb": cfg.reverb.unwrap_or(1.0),
+        },
+        "options": sound_options_json(),
+        "vst_favorites": serde_json::to_value(&cfg.vst_favorites).unwrap_or_else(|_| json!([])),
+        "vst_recent": serde_json::to_value(&cfg.vst_recent).unwrap_or_else(|_| json!([])),
+    })
+}
+
+fn settings_set_patch(args: &Value) -> Result<serde_json::Map<String, Value>, String> {
+    let obj = if let Some(inner) = args.get("patch") {
+        if !args.as_object().is_some_and(|o| o.len() == 1) {
+            return Err("when using \"patch\", pass only {\"patch\": {...}}".to_string());
+        }
+        inner.as_object().ok_or("patch must be an object")?
+    } else {
+        args.as_object()
+            .ok_or("arguments must be a settings object")?
+    };
+    if obj.is_empty() {
+        return Err("empty settings patch".to_string());
+    }
+    let mut patch = serde_json::Map::new();
+    for (k, v) in obj {
+        if !SETTINGS_KEYS.contains(&k.as_str()) {
+            return Err(format!(
+                "unknown setting key: {k} (see settings_get.supported_settings_keys)"
+            ));
+        }
+        patch.insert(k.clone(), v.clone());
+    }
+    Ok(patch)
+}
+
+fn queue_keyboard_patch(patch: serde_json::Map<String, Value>) -> Value {
+    let keys: Vec<String> = patch.keys().cloned().collect();
+    let patch_val = Value::Object(patch);
+    super::viewport::push_action(Action::KeyboardApply {
+        patch: patch_val.to_string(),
+    });
+    json!({"ok": true, "queued": true, "keys": keys})
+}
+
+fn empty_or_error(patch: &serde_json::Map<String, Value>, what: &str) -> Option<Value> {
+    patch
+        .is_empty()
+        .then(|| json!({"error": format!("provide at least one {what} option")}))
 }
 
 fn resolve_song_path(raw: &str) -> std::path::PathBuf {
@@ -644,6 +1067,353 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
         "song_close" => {
             super::viewport::push_action(Action::SongClose);
             json!({"ok": true})
+        }
+        "theme_set" => {
+            let theme = args
+                .get("theme")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_ascii_lowercase());
+            let dark = match theme.as_deref() {
+                Some("dark") => true,
+                Some("light") => false,
+                _ => return json!({"error": "theme must be \"dark\" or \"light\""}),
+            };
+            super::viewport::push_action(Action::ThemeSet { dark });
+            json!({"ok": true, "theme": if dark { "dark" } else { "light" }})
+        }
+        "theme_toggle" => {
+            super::viewport::push_action(Action::ThemeToggle);
+            json!({"ok": true})
+        }
+        "theme_status" => {
+            let theme = crate::config::load()
+                .theme
+                .unwrap_or_else(|| "dark".to_string());
+            json!({"theme": theme})
+        }
+        "screenshot" | "viewport_screenshot" => {
+            let window = args
+                .get("window")
+                .and_then(|v| v.as_str())
+                .unwrap_or("main");
+            let path = args.get("path").and_then(|v| v.as_str());
+            super::screenshot::capture(window, path)
+        }
+        "fullscreen" => {
+            let window = args
+                .get("window")
+                .and_then(|v| v.as_str())
+                .unwrap_or("main");
+            let on = args.get("on").and_then(|v| v.as_bool());
+            super::viewport::fullscreen(window, on)
+        }
+        "settings_get" | "settings_state" => settings_get_json(),
+        "settings_set" => match settings_set_patch(args) {
+            Ok(patch) => queue_settings_patch(patch),
+            Err(e) => json!({"error": e}),
+        },
+        "language_set" => {
+            let Some(lang_s) = args
+                .get("language")
+                .or_else(|| args.get("lang"))
+                .and_then(|v| v.as_str())
+                .map(|x| x.to_ascii_lowercase())
+            else {
+                return json!({"error": "missing language (system|zh|en)"});
+            };
+            if !matches!(lang_s.as_str(), "system" | "zh" | "en") {
+                return json!({"error": "language must be system, zh, or en"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("language".to_string(), json!(lang_s));
+            queue_settings_patch(patch)
+        }
+        "language_status" => language_status_json(),
+        "midi_list" => midi_ports_json(),
+        "midi_select" => {
+            let mut patch = serde_json::Map::new();
+            if let Some(v) = args.get("input") {
+                let target = if v.is_null() {
+                    "none".to_string()
+                } else if let Some(x) = v.as_str() {
+                    x.to_string()
+                } else {
+                    return json!({"error": "input must be a string or null"});
+                };
+                patch.insert("midi_input".to_string(), json!(target));
+            }
+            if let Some(v) = args.get("output") {
+                let target = if v.is_null() {
+                    "none".to_string()
+                } else if let Some(x) = v.as_str() {
+                    x.to_string()
+                } else {
+                    return json!({"error": "output must be a string or null"});
+                };
+                patch.insert("midi_output".to_string(), json!(target));
+            }
+            if patch.is_empty() {
+                return json!({"error": "provide input and/or output (\"none\" disables)"});
+            }
+            queue_settings_patch(patch)
+        }
+        "midi_channel" => {
+            let mut patch = serde_json::Map::new();
+            if let Some(v) = args.get("input").or_else(|| args.get("input_channel")) {
+                let Some(ch) = v.as_u64().filter(|&c| c <= 16) else {
+                    return json!({"error": "input channel must be 0-16 (0 = all)"});
+                };
+                patch.insert("midi_input_channel".to_string(), json!(ch));
+            }
+            if let Some(v) = args.get("output").or_else(|| args.get("output_channel")) {
+                let Some(ch) = v.as_u64().filter(|&c| (1..=16).contains(&c)) else {
+                    return json!({"error": "output channel must be 1-16"});
+                };
+                patch.insert("midi_output_channel".to_string(), json!(ch));
+            }
+            if patch.is_empty() {
+                return json!({"error": "provide input and/or output channel"});
+            }
+            queue_settings_patch(patch)
+        }
+        "midi_refresh" => {
+            super::viewport::push_action(Action::MidiRefresh);
+            json!({"ok": true, "queued": true})
+        }
+        "sound_list" => sound_list_json(),
+        "sound_set" => {
+            let mut patch = serde_json::Map::new();
+            if let Some(src) = args.get("source").and_then(|v| v.as_str()) {
+                let src = src.to_ascii_lowercase();
+                if !matches!(src.as_str(), "synth" | "gs" | "vst") {
+                    return json!({"error": "source must be synth, gs, or vst"});
+                }
+                patch.insert("sound_source".to_string(), json!(src));
+            }
+            if let Some(engine) = args.get("engine").and_then(|v| v.as_str()) {
+                let engine = engine.to_ascii_lowercase();
+                if !matches!(engine.as_str(), "prelude" | "nocturne") {
+                    return json!({"error": "engine must be prelude or nocturne"});
+                }
+                patch.insert("builtin_engine".to_string(), json!(engine));
+            }
+            if let Some(pr) = args.get("preset").and_then(|v| v.as_str()) {
+                let lower = pr.to_ascii_lowercase();
+                if crate::synth::Preset::from_key(&lower).is_some() {
+                    patch.insert("preset".to_string(), json!(lower));
+                } else if crate::synth::NocturnePreset::from_key(&lower).is_some() {
+                    patch.insert("nocturne_preset".to_string(), json!(lower));
+                } else {
+                    return json!({"error": format!("unknown preset: {pr}")});
+                }
+            }
+            if let Some(np) = args.get("nocturne_preset").and_then(|v| v.as_str()) {
+                let lower = np.to_ascii_lowercase();
+                if crate::synth::NocturnePreset::from_key(&lower).is_none() {
+                    return json!({"error": format!("unknown nocturne_preset: {np}")});
+                }
+                patch.insert("nocturne_preset".to_string(), json!(lower));
+            }
+            if let Some(vp) = args.get("vst_path").and_then(|v| v.as_str()) {
+                patch.insert("vst_path".to_string(), json!(vp));
+            }
+            if let Some(fav) = args.get("vst_favorite").and_then(|v| v.as_str()) {
+                patch.insert("vst_favorite".to_string(), json!(fav));
+            }
+            if let Some(v) = args.get("volume").and_then(|v| v.as_f64()) {
+                patch.insert("volume".to_string(), json!(v));
+            }
+            if let Some(v) = args.get("reverb").and_then(|v| v.as_f64()) {
+                patch.insert("reverb".to_string(), json!(v));
+            }
+            if patch.is_empty() {
+                return json!({"error": "provide at least one sound option"});
+            }
+            queue_settings_patch(patch)
+        }
+        "keyboard_get" | "keyboard_state" => crate::ui::keyboard_snapshot(),
+        "keyboard_groups_list" | "keyboard_groups" => {
+            let snap = crate::ui::keyboard_snapshot();
+            snap.get("groups").cloned().unwrap_or(snap)
+        }
+        "keyboard_group_select" => {
+            let Some(group) = args.get("group").and_then(|v| v.as_u64()) else {
+                return json!({"error": "missing group (1-based)"});
+            };
+            if !(1..=16).contains(&group) {
+                return json!({"error": "group must be 1-16"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("select".to_string(), json!(group));
+            queue_keyboard_patch(patch)
+        }
+        "keyboard_group_update" => {
+            let mut patch = serde_json::Map::new();
+            if let Some(g) = args.get("group") {
+                let Some(g) = g.as_u64().filter(|&v| (1..=16).contains(&v)) else {
+                    return json!({"error": "group must be 1-16"});
+                };
+                patch.insert("group".to_string(), json!(g));
+            }
+            if let Some(v) = args.get("octaves") {
+                let Some(arr) = v.as_array().filter(|a| a.len() == 2) else {
+                    return json!({"error": "octaves must be [left, right]"});
+                };
+                let Some(l) = arr[0].as_i64() else {
+                    return json!({"error": "octaves must be integers"});
+                };
+                let Some(r) = arr[1].as_i64() else {
+                    return json!({"error": "octaves must be integers"});
+                };
+                patch.insert("octaves".to_string(), json!([l, r]));
+            }
+            if let Some(v) = args.get("velocities") {
+                let Some(arr) = v.as_array().filter(|a| a.len() == 2) else {
+                    return json!({"error": "velocities must be [left, right]"});
+                };
+                let Some(l) = arr[0].as_i64().filter(|&x| (0..=127).contains(&x)) else {
+                    return json!({"error": "velocities must be 0-127 integers"});
+                };
+                let Some(r) = arr[1].as_i64().filter(|&x| (0..=127).contains(&x)) else {
+                    return json!({"error": "velocities must be 0-127 integers"});
+                };
+                patch.insert("velocities".to_string(), json!([l, r]));
+            }
+            if let Some(ks) = args.get("key_signature").and_then(|v| v.as_str()) {
+                if ![
+                    "C", "G", "D", "A", "E", "B", "F#", "C#", "Cb", "Gb", "Db", "Ab", "Eb", "Bb",
+                    "F",
+                ]
+                .iter()
+                .any(|x| x.eq_ignore_ascii_case(ks))
+                {
+                    return json!({"error": format!("unknown key_signature: {ks}")});
+                }
+                patch.insert("key_signature".to_string(), json!(ks));
+            }
+            if let Some(code) = args.get("key_sig") {
+                let Some(code) = code.as_i64().filter(|&c| (0..=14).contains(&c)) else {
+                    return json!({"error": "key_sig must be 0-14"});
+                };
+                patch.insert("key_sig".to_string(), json!(code));
+            }
+            if patch.keys().all(|k| k == "group") {
+                return json!({"error": "provide octaves, velocities, key_signature, or key_sig"});
+            }
+            queue_keyboard_patch(patch)
+        }
+        "keyboard_group_op" => {
+            let Some(op) = args.get("op").and_then(|v| v.as_str()) else {
+                return json!({"error": "missing op"});
+            };
+            let op = op.to_ascii_lowercase();
+            if !matches!(
+                op.as_str(),
+                "add" | "insert" | "delete" | "clear" | "reset" | "copy" | "paste"
+            ) {
+                return json!({"error": "op must be add, insert, delete, clear, reset, copy, or paste"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("op".to_string(), json!(op));
+            queue_keyboard_patch(patch)
+        }
+        "keyboard_layout_set" => {
+            let mut patch = serde_json::Map::new();
+            let mapping = [
+                ("layout", "keyboard_layout"),
+                ("show_panel", "show_layout"),
+                ("keymap", "keymap"),
+                ("reload_keymaps", "reload_keymaps"),
+                ("show_piano", "show_piano"),
+                ("piano_view", "piano_view"),
+                ("key_label_style", "key_label_style"),
+                ("active_note_style", "active_note_style"),
+                ("chord_display_style", "chord_display_style"),
+            ];
+            for (arg_name, key) in mapping {
+                if let Some(v) = args.get(arg_name) {
+                    match v {
+                        Value::String(text) => {
+                            patch.insert(key.to_string(), json!(text));
+                        }
+                        Value::Bool(_)
+                            if key == "reload_keymaps"
+                                || key == "show_layout"
+                                || key == "show_piano" =>
+                        {
+                            patch.insert(key.to_string(), v.clone());
+                        }
+                        _ => return json!({"error": format!("invalid value for {arg_name}")}),
+                    }
+                }
+            }
+            if let Some(err) = empty_or_error(&patch, "layout") {
+                return err;
+            }
+            queue_settings_patch(patch)
+        }
+        "keyboard_props_set" => {
+            let mut patch = serde_json::Map::new();
+            let bool_keys = [
+                "qwerty",
+                "background_play",
+                "block_system_hotkeys",
+                "sustain_latch",
+                "sustain_blink",
+            ];
+            for key in bool_keys {
+                if let Some(v) = args.get(key) {
+                    if !v.is_boolean() {
+                        return json!({"error": format!("{key} must be boolean")});
+                    }
+                    patch.insert(key.to_string(), v.clone());
+                }
+            }
+            let num_keys = [
+                "octave_left",
+                "octave_right",
+                "velocity_left",
+                "velocity_right",
+                "active_note_decay",
+                "active_chord_decay",
+            ];
+            for key in num_keys {
+                if let Some(v) = args.get(key) {
+                    if !v.is_number() {
+                        return json!({"error": format!("{key} must be a number")});
+                    }
+                    patch.insert(key.to_string(), v.clone());
+                }
+            }
+            for key in [
+                "key_signature",
+                "key_label_style",
+                "active_note_style",
+                "chord_display_style",
+            ] {
+                if let Some(v) = args.get(key) {
+                    let Some(text) = v.as_str() else {
+                        return json!({"error": format!("{key} must be a string")});
+                    };
+                    patch.insert(key.to_string(), json!(text));
+                }
+            }
+            if let Some(v) = args.get("hand_channels") {
+                let Some(arr) = v.as_array().filter(|a| a.len() == 2) else {
+                    return json!({"error": "hand_channels must be [left, right] 0/1"});
+                };
+                let (Some(l), Some(r)) = (arr[0].as_u64(), arr[1].as_u64()) else {
+                    return json!({"error": "hand_channels must be [left, right] 0/1"});
+                };
+                if l > 1 || r > 1 {
+                    return json!({"error": "hand_channels values must be 0 or 1"});
+                }
+                patch.insert("hand_channels".to_string(), json!([l, r]));
+            }
+            if let Some(err) = empty_or_error(&patch, "keyboard properties") {
+                return err;
+            }
+            queue_settings_patch(patch)
         }
         "metrics_push" => {
             let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("");

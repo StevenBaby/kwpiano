@@ -62,6 +62,11 @@ pub enum Action {
     SongStop,
     SongSeek { position_ms: u64 },
     SongClose,
+    ThemeSet { dark: bool },
+    ThemeToggle,
+    MidiRefresh,
+    SettingsApply { patch: String },
+    KeyboardApply { patch: String },
 }
 
 #[derive(Clone, Copy, Debug)]

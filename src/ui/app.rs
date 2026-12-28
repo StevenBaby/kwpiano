@@ -34,9 +34,27 @@ impl eframe::App for kwp {
                         window.key()
                     ));
                 }
+                crate::probe::Action::ThemeSet { dark } => {
+                    self.apply_probe_theme(ctx, dark);
+                }
+                crate::probe::Action::ThemeToggle => {
+                    self.apply_probe_theme(ctx, !self.dark);
+                }
+                crate::probe::Action::SettingsApply { patch } => {
+                    self.apply_probe_settings_json(ctx, &patch);
+                }
+                crate::probe::Action::KeyboardApply { patch } => {
+                    self.apply_probe_keyboard_json(&patch);
+                }
+                crate::probe::Action::MidiRefresh => {
+                    self.midi.rescan_async(None);
+                    crate::log::log("MIDI: manual rescan requested (MCP)");
+                }
                 other => self.handle_probe_input(other),
             }
         }
+        #[cfg(feature = "mcp")]
+        self.publish_keyboard_snapshot();
         if tray::take_show_request() {
             let was_hidden = self.hidden_to_tray;
             self.hidden_to_tray = false;
@@ -173,6 +191,9 @@ impl eframe::App for kwp {
         self.last_tick = now;
         self.poll_deferred_io(&ctx);
         self.poll_vst_runtime(&ctx);
+        if self.first_frame && self.poll_gpu_cache(&ctx) {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
 
         // Ctrl+, toggles the settings window (opens, or closes if already open).
         if ctx.input(|i| i.key_pressed(egui::Key::Comma) && i.modifiers.ctrl) {

@@ -50,6 +50,11 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
 
+pub(crate) use lang::effective_language_key;
+#[cfg(feature = "mcp")]
+pub(crate) use settings::keyboard_snapshot;
+pub(crate) use settings::{gpu_adapters, gpu_probe_active};
+
 use crate::audio::AudioEngine;
 use crate::engine::nocturne::params::PianoModel;
 use crate::keymap::{self, FuncKind, KeyFunc, KeyMap};

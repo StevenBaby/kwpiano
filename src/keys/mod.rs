@@ -726,6 +726,11 @@ impl KeyboardEngine {
         self.state.set_group(idx)
     }
 
+    /// Replace a specific group's octave / velocity / key-signature state.
+    pub fn set_group_state(&self, idx: usize, g: PlayGroupState) -> bool {
+        self.state.set_group_state(idx, g)
+    }
+
     /// FreePiano keygroup operations.
     pub fn add_group(&self) -> usize {
         self.state.add_group()
