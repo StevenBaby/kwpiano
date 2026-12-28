@@ -23,7 +23,8 @@ impl kwp {
                     crate::config::update(|c| c.context_menu_terminal = Some(on));
                     crate::log::log(format!("context menu terminal: {on}"));
                 }
-                ui.add_space(10.0);
+                #[cfg(feature = "mcp")]
+                crate::mcp::settings_section_ui(ui, matches!(self.lang, UiLang::Zh), self.pal.dim);
                 ui.label(egui::RichText::new("MIDI").strong());
                 if ui
                     .checkbox(

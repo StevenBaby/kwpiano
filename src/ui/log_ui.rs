@@ -16,6 +16,7 @@ impl kwp {
     /// right-click menu (Clear; Copy appears only when text is selected).
     pub(super) fn log_window(&mut self, ctx: &egui::Context) {
         if self.show_log {
+            crate::probe::window_tick("log");
             if (self.log_tab == LogTab::MidiIn && !self.log_midi_in)
                 || (self.log_tab == LogTab::MidiOut && !self.log_midi_out)
             {
@@ -76,6 +77,8 @@ impl kwp {
                                     "MIDI OUT",
                                     "terminal-tab-midi-out",
                                 ),
+                                #[cfg(feature = "mcp")]
+                                (LogTab::Mcp, "MCP", "MCP", "terminal-tab-mcp"),
                             ] {
                                 if (tab == LogTab::MidiIn && !self.log_midi_in)
                                     || (tab == LogTab::MidiOut && !self.log_midi_out)
@@ -129,6 +132,8 @@ impl kwp {
                                     LogTab::Output => "output",
                                     LogTab::MidiIn => "midi-in",
                                     LogTab::MidiOut => "midi-out",
+                                    #[cfg(feature = "mcp")]
+                                    LogTab::Mcp => "mcp",
                                 }
                             ));
                         }
@@ -140,6 +145,8 @@ impl kwp {
                             LogTab::Output => crate::log::snapshot(),
                             LogTab::MidiIn => crate::midi::midi_in_log_snapshot(),
                             LogTab::MidiOut => crate::midi::midi_out_log_snapshot(),
+                            #[cfg(feature = "mcp")]
+                            LogTab::Mcp => crate::mcp::log_snapshot(),
                         };
                         let snapshot = if lines.is_empty() {
                             match self.log_tab {
@@ -148,6 +155,10 @@ impl kwp {
                                     .to_string(),
                                 LogTab::MidiOut => lang
                                     .pick("（暂无 MIDI 输出日志）", "(No MIDI output events yet)")
+                                    .to_string(),
+                                #[cfg(feature = "mcp")]
+                                LogTab::Mcp => lang
+                                    .pick("（暂无 MCP 日志）", "(No MCP activity yet)")
                                     .to_string(),
                                 LogTab::Output => String::new(),
                             }
@@ -158,6 +169,8 @@ impl kwp {
                             LogTab::Output => "terminal-output-text",
                             LogTab::MidiIn => "terminal-midi-in-text",
                             LogTab::MidiOut => "terminal-midi-out-text",
+                            #[cfg(feature = "mcp")]
+                            LogTab::Mcp => "terminal-mcp-text",
                         });
                         let mut edit_text = snapshot.as_str();
                         let out = egui::ScrollArea::vertical()
@@ -165,6 +178,8 @@ impl kwp {
                                 LogTab::Output => "terminal-scroll",
                                 LogTab::MidiIn => "terminal-midi-in-scroll",
                                 LogTab::MidiOut => "terminal-midi-out-scroll",
+                                #[cfg(feature = "mcp")]
+                                LogTab::Mcp => "terminal-mcp-scroll",
                             })
                             .stick_to_bottom(true)
                             .auto_shrink([false, false])
@@ -259,6 +274,8 @@ impl kwp {
                                 LogTab::Output => crate::log::clear(),
                                 LogTab::MidiIn => crate::midi::clear_midi_in_log(),
                                 LogTab::MidiOut => crate::midi::clear_midi_out_log(),
+                                #[cfg(feature = "mcp")]
+                                LogTab::Mcp => crate::mcp::clear_log(),
                             }
                             egui::Popup::close_all(ui.ctx());
                         }

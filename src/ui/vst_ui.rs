@@ -352,6 +352,7 @@ impl kwp {
         if !self.show_vst {
             return;
         }
+        crate::probe::window_tick("vst");
         let viewport_id = egui::ViewportId::from_hash_of("kwpiano-vst");
         let mut builder = egui::ViewportBuilder::default()
             .with_title(self.lang.pick("VST 插件", "VST Plugins"))

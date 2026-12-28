@@ -27,6 +27,7 @@ impl kwp {
     pub(super) fn settings_window(&mut self, ctx: &egui::Context) {
         // Settings in its own OS window (right-click → 功能设置, or Ctrl+,).
         if self.show_settings {
+            crate::probe::window_tick("settings");
             let viewport_id = egui::ViewportId::from_hash_of("kwpiano-settings");
             let mut builder = egui::ViewportBuilder::default()
                 .with_title(self.lang.pick("功能设置", "Settings"))

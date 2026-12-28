@@ -361,6 +361,7 @@ impl kwp {
         if self.export_dialog.is_none() {
             return;
         }
+        crate::probe::window_tick("export");
         if self.export_rx.is_none() {
             if let Some(d) = self.export_dialog.as_mut() {
                 d.running = false;

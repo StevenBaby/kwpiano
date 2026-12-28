@@ -566,6 +566,7 @@ impl kwp {
         snap: &StatusSnapshot,
         dt: f32,
     ) -> (egui::Response, f32, f32, f32) {
+        crate::probe::begin_frame();
         let bg = self.pal.bg;
         let mut content_h = 0.0f32;
         let mut layout_h_used = 0.0f32;
@@ -580,8 +581,22 @@ impl kwp {
                     ))
                     .show(ui, |ui| {
                         let content_top = ui.cursor().top();
+                        let content_x = ui.cursor().left();
+                        let content_w = ui.available_width();
+                        let push_sec = |name: &'static str, y0: f32, y1: f32| {
+                            crate::probe::section(
+                                name,
+                                egui::Rect::from_min_size(
+                                    egui::pos2(content_x, y0),
+                                    egui::vec2(content_w, y1 - y0),
+                                ),
+                            );
+                        };
                         let t_hdr = std::time::Instant::now();
+                        let y_hdr0 = ui.cursor().top();
                         self.header(ui, s);
+                        let y_hdr1 = ui.cursor().top();
+                        push_sec("header", y_hdr0, y_hdr1);
                         if self.perf_log {
                             self.perf_acc[1] += t_hdr.elapsed().as_secs_f64() * 1000.0;
                         }
@@ -590,7 +605,10 @@ impl kwp {
                         // Info card on top, the FreePiano computer-keyboard layout in
                         // the middle, the 88-key piano at the bottom.
                         let t_stage = std::time::Instant::now();
+                        let y_stage0 = ui.cursor().top();
                         self.paint_stage(ui, s, &snap, dt);
+                        let y_stage1 = ui.cursor().top();
+                        push_sec("stage", y_stage0, y_stage1);
                         if self.perf_log {
                             self.perf_acc[2] += t_stage.elapsed().as_secs_f64() * 1000.0;
                         }
@@ -611,7 +629,10 @@ impl kwp {
                                 .max(200.0 * s)
                                 .min(natural_layout);
                             let t_layout = std::time::Instant::now();
+                            let y_layout0 = ui.cursor().top();
                             self.paint_layout(ui, s, lh);
+                            let y_layout1 = ui.cursor().top();
+                            push_sec("layout", y_layout0, y_layout1);
                             if self.perf_log {
                                 self.perf_acc[3] += t_layout.elapsed().as_secs_f64() * 1000.0;
                             }
@@ -625,12 +646,16 @@ impl kwp {
                                 gap_used = rem;
                             }
                             let t_piano = std::time::Instant::now();
+                            let y_piano0 = ui.cursor().top();
                             self.paint_piano(ui, s, PIANO_H * s, &snap);
+                            let y_piano1 = ui.cursor().top();
+                            push_sec("piano", y_piano0, y_piano1);
                             if self.perf_log {
                                 self.perf_acc[4] += t_piano.elapsed().as_secs_f64() * 1000.0;
                             }
                         }
                         content_h = ui.min_rect().bottom() - content_top;
+                        crate::probe::finish_frame(ui.ctx(), s);
                     });
             });
 

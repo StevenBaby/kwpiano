@@ -263,6 +263,7 @@ impl kwp {
         if self.song_meta_editor.is_none() {
             return;
         }
+        crate::probe::window_tick("song-meta");
         const META_W: f32 = 420.0;
         const META_H: f32 = 288.0;
         let lang = self.lang;

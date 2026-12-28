@@ -28,6 +28,8 @@ pub(super) enum LogTab {
     Output,
     MidiIn,
     MidiOut,
+    #[cfg(feature = "mcp")]
+    Mcp,
 }
 
 /// Active tab in the main settings window (grouped by setting type).

@@ -11,12 +11,15 @@ exclude = ["lib/asio"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.1"
+version = "0.3.0"
 
 [features]
-default = ["serde"]
+default = ["serde", "mcp"]
 # Enables Serialize/Deserialize in the vendored Nocturne engine modules.
 serde = []
+# Local MCP JSON-RPC server + UI measurement/automation tools.
+# Remove "mcp" from default (or build with --no-default-features --features serde) to exclude it.
+mcp = []
 
 [dependencies]
 # "asio" adds the ASIO output host (Windows). lib/asio below supplies the

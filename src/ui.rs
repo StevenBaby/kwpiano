@@ -345,6 +345,9 @@ impl kwp {
         midi: MidiEngine,
     ) -> Self {
         midi.attach_ctx(cc.egui_ctx.clone());
+        // Optional probe/observer extensions (MCP registers itself here when
+        // the `mcp` Cargo feature is enabled; otherwise this is a no-op).
+        crate::probe::register_observers(&cc.egui_ctx);
         crate::keys::unregister_raw_keyboard_input();
         if crate::keys::install_keyboard_hook() {
             crate::log::log(

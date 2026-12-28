@@ -67,6 +67,9 @@ impl kwp {
         let pal = self.pal;
         let (rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), STAGE_H * s), Sense::hover());
+        crate::probe::section("stage_card", rect);
+        crate::probe::scalar("stage_h", rect.height());
+        crate::probe::scalar("stage_note_font", 36.0 * s);
         let p = ui.painter_at(rect);
         let radius = cr(12.0 * s);
         p.rect_filled(rect, radius, pal.panel);

@@ -315,6 +315,7 @@ impl kwp {
         if !self.show_prelude {
             return;
         }
+        crate::probe::window_tick("prelude");
         let lang = self.lang;
         let viewport_id = egui::ViewportId::from_hash_of("Prelude");
         let mut builder = egui::ViewportBuilder::default()

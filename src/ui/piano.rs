@@ -96,6 +96,9 @@ impl kwp {
             Pos2::new(rect.right() - pad_x, rect.bottom() - pad_y),
         );
         build_piano(kb_rect, &mut self.piano_keys);
+        crate::probe::section("piano_kb", kb_rect);
+        crate::probe::scalar("piano_white_w", kb_rect.width() / 52.0);
+        crate::probe::scalar("piano_kb_h", kb_rect.height());
         if self.piano_keys.is_empty() {
             return;
         }

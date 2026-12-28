@@ -8,8 +8,11 @@ mod instance;
 mod keymap;
 mod keys;
 mod log;
+#[cfg(feature = "mcp")]
+mod mcp;
 mod midi;
 mod paths;
+mod probe;
 mod song;
 mod splash;
 mod synth;
@@ -172,6 +175,14 @@ fn main() -> eframe::Result<()> {
         version_label(),
         std::process::id()
     ));
+    // Launched by an external restart hook (e.g. MCP app_restart): let the old
+    // process send its response and drop its single-instance mutex before we
+    // initialize audio.
+    let restart_child = std::env::var_os(crate::probe::RESTART_CHILD_ENV).is_some();
+    if restart_child {
+        log::log("startup: restart child - waiting briefly for previous instance to exit");
+        std::thread::sleep(std::time::Duration::from_millis(350));
+    }
 
     log::log(format!(
         "paths: data dir = {} ({})",
@@ -197,7 +208,8 @@ fn main() -> eframe::Result<()> {
     }
     // Default: only one running kwpiano instance. A second launch activates
     // the existing window instead. The setting can allow multiple instances.
-    if splash_preview_secs().is_none()
+    if !restart_child
+        && splash_preview_secs().is_none()
         && !cfg.allow_multiple_instances.unwrap_or(false)
         && !instance::enforce_single_instance()
     {

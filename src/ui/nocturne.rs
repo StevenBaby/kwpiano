@@ -197,6 +197,7 @@ impl kwp {
         if !self.show_nocturne {
             return;
         }
+        crate::probe::window_tick("nocturne");
         let lang = self.lang;
         let viewport_id = egui::ViewportId::from_hash_of("Nocturne");
         let mut builder = egui::ViewportBuilder::default()

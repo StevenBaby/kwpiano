@@ -10,6 +10,8 @@ impl kwp {
         let accent = pal.accent;
         let (rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), card_h), Sense::hover());
+        crate::probe::section("layout_card", rect);
+        crate::probe::scalar("layout_card_h", rect.height());
         let p = ui.painter_at(rect);
         let card_r = cr(12.0 * s);
         p.rect_filled(rect, card_r, pal.panel);

@@ -10,6 +10,28 @@ impl eframe::App for kwp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        crate::probe::logic_tick();
+        // Probe-driven window open/close requests.
+        for action in crate::probe::take_actions() {
+            use crate::probe::WindowKind;
+            match (action.window, action.open) {
+                (WindowKind::Settings, true) => self.open_settings_window(ctx),
+                (WindowKind::Settings, false) => self.show_settings = false,
+                (WindowKind::Log, true) => self.open_log_window(ctx),
+                (WindowKind::Log, false) => self.show_log = false,
+                (WindowKind::Vst, true) => self.open_vst_manager_window(ctx),
+                (WindowKind::Vst, false) => self.show_vst = false,
+                (WindowKind::Prelude, true) => self.open_prelude_window(ctx),
+                (WindowKind::Prelude, false) => self.show_prelude = false,
+                (WindowKind::Nocturne, true) => self.open_nocturne_window(ctx),
+                (WindowKind::Nocturne, false) => self.show_nocturne = false,
+            }
+            crate::log::log(format!(
+                "probe: ui {} {}",
+                if action.open { "open" } else { "close" },
+                action.window.key()
+            ));
+        }
         if tray::take_show_request() {
             let was_hidden = self.hidden_to_tray;
             self.hidden_to_tray = false;
