@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>kwpiano MCP Dashboard</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="dot"></span><h1>kwpiano MCP</h1><span class="pill" id="info" data-i18n="connecting">连接中…</span></div>
+  <div class="spacer"></div>
+  <div class="top-right">
+    <div class="lang-switch">
+      <button id="langZh" onclick="setLang('zh')">中</button>
+      <button id="langEn" onclick="setLang('en')">EN</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="auto"> <span data-i18n="autoRefresh">自动刷新</span></label>
+    <button onclick="refreshAll(true)" data-i18n="refresh">刷新</button>
+    <span id="toast"></span>
+    <label class="theme-toggle" id="themeToggle" title="切换亮色/暗色主题" data-i18n-title="themeToggle">
+      <input type="checkbox" id="themeSwitch" onchange="onThemeSwitch()" aria-label="Theme">
+      <span class="slider"></span>
+    </label>
+  </div>
+</header>
+<main>
+  <section class="card wide">
+    <div class="card-head"><h2 data-i18n="controls">控制台</h2><span class="right" id="viewportMsg"></span></div>
+    <div class="control-grid">
+      <div class="group">
+        <h2 data-i18n="secondaryWindows">二级窗口</h2>
+        <div id="winRows"></div>
+      </div>
+      <div class="group">
+        <h2 data-i18n="viewportCommands">Viewport 命令</h2>
+        <div class="view-row">
+          <select id="vpwin">
+            <option value="main">main</option><option value="settings">settings</option>
+            <option value="log">log</option><option value="export">export</option>
+            <option value="vst">vst</option><option value="prelude">prelude</option>
+            <option value="nocturne">nocturne</option>
+          </select>
+          <select id="vpcmd">
+            <option value="maximize">maximize</option><option value="restore">restore</option>
+            <option value="minimize">minimize</option><option value="fullscreen">fullscreen</option>
+            <option value="unfullscreen">unfullscreen</option><option value="focus">focus</option>
+            <option value="close">close</option><option value="repaint">repaint</option>
+          </select>
+        </div>
+        <button class="primary" onclick="execViewport()" data-i18n="runViewportCmd">执行 viewport_cmd</button>
+      </div>
+      <div class="group">
+        <h2 data-i18n="appGroup">应用</h2>
+        <div class="view-row">
+          <button onclick="restartApp()" data-i18n="restartApp">重启应用</button>
+          <button class="danger" onclick="quitApp()" data-i18n="quitApp">退出应用</button>
+        </div>
+        <div style="font-size:11px;color:var(--dim)" data-i18n="noAuthNote">MCP 无鉴权，仅用于本机/可信网络调试</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2 data-i18n="uiMetrics">UI 指标</h2><span class="right" id="metricTime"></span></div>
+    <div class="stats" id="stats">
+      <div class="stat"><b id="st-window">—</b><span data-i18n="statWindow">window logical</span></div>
+      <div class="stat"><b id="st-content_width">—</b><span>content_width</span></div>
+      <div class="stat"><b id="st-ui_scale">—</b><span>ui_scale</span></div>
+      <div class="stat"><b id="st-pixels_per_point">—</b><span>pixels_per_point</span></div>
+      <div class="stat"><b id="st-scale_factor">—</b><span>scale_factor</span></div>
+      <div class="stat"><b id="st-frame">—</b><span>frame</span></div>
+      <div class="stat"><b id="st-logic_tick">—</b><span>logic_tick</span></div>
+      <div class="stat"><b id="st-window_ui_ticks">—</b><span>window_ui_ticks</span></div>
+    </div>
+    <div class="split">
+      <div class="table-wrap"><table id="sections"></table></div>
+      <div class="table-wrap"><table id="scalars"></table></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2 data-i18n="windowState">窗口状态</h2></div>
+    <div class="table-wrap" style="max-height:330px"><table id="viewports"></table></div>
+  </section>
+
+  <section class="card wide">
+    <div class="card-head"><h2 data-i18n="logs">日志</h2></div>
+    <div class="tabs">
+      <button id="tab-main" class="tab-btn active" onclick="showLog('main')" data-i18n="mainLog">主日志</button>
+      <button id="tab-mcp" class="tab-btn" onclick="showLog('mcp')" data-i18n="mcpLog">MCP 日志</button>
+      <span style="flex:1"></span>
+      <label class="chk"><span data-i18n="lines">行数</span> <input id="logLines" type="number" min="10" max="2000" value="120" style="width:72px"></label>
+      <button onclick="refreshLog(true)" data-i18n="refresh">刷新</button>
+    </div>
+    <pre class="log" id="log"></pre>
+  </section>
+
+  <section class="card wide">
+    <details id="configDetails">
+      <summary data-i18n="configPreview">config.json 预览</summary>
+      <div class="table-wrap" style="border:0;background:transparent;max-height:none;margin-bottom:8px"><button onclick="refreshConfig(true)" data-i18n="refreshConfig">刷新配置</button></div>
+      <pre class="log" id="config"></pre>
+    </details>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
