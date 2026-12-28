@@ -53,6 +53,8 @@ use eframe::egui::{
 pub(crate) use lang::effective_language_key;
 #[cfg(feature = "mcp")]
 pub(crate) use settings::keyboard_snapshot;
+#[cfg(feature = "mcp")]
+pub(crate) use settings::runtime_snapshot;
 pub(crate) use settings::{gpu_adapters, gpu_probe_active};
 
 use crate::audio::AudioEngine;
@@ -235,6 +237,7 @@ pub struct kwp {
     /// Inline editor for the current `.fpm` metadata header.
     song_meta_editor: Option<SongMetaEditor>,
     center_song_meta: bool,
+    song_meta_rev: u64,
     /// Show Save / Save As buttons in the transport bar (default off).
     show_save_button: bool,
     show_save_as_button: bool,
@@ -874,6 +877,7 @@ impl kwp {
             keymap_dialog_move_to: None,
             song_meta_editor: None,
             center_song_meta: false,
+            song_meta_rev: 0,
             show_save_button: cfg.show_save_button.unwrap_or(false),
             show_save_as_button: cfg.show_save_as_button.unwrap_or(false),
             auto_play_on_open: cfg.auto_play_on_open.unwrap_or(true),

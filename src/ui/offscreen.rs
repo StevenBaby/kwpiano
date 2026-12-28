@@ -535,6 +535,7 @@ impl kwp {
         // do not light the computer keyboard.
         for vk in 0..256u16 {
             let target = if self.kbd.is_pressed(vk)
+                || self.probe_key_notes.contains_key(&vk)
                 || self.mouse_layout_vk == Some(vk)
                 || crate::song::song_key_held(vk)
             {

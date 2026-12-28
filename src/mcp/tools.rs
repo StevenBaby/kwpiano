@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use crate::probe::Action;
 
 static PLAY_GEN: AtomicU64 = AtomicU64::new(0);
+static KEY_PLAY_GEN: AtomicU64 = AtomicU64::new(0);
+static KEY_PLAY_HELD: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
 
 fn next_generation() -> u64 {
     PLAY_GEN.fetch_add(1, Ordering::Relaxed) + 1
@@ -438,8 +440,431 @@ pub(super) fn tool_defs() -> Value {
     if let (Some(list), Some(more)) = (defs.as_array_mut(), extra3.as_array()) {
         list.extend(more.iter().cloned());
     }
+    let extra4 = json!([
+        {
+            "name": "song_record_start",
+            "description": "Start capturing played notes/MIDI into a recording (stops playback first if needed).",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "song_record_stop",
+            "description": "Stop recording and save it as a .fpm file. Optional path (relative to the song folder); without path saves to kwpiano-<timestamp>.fpm in the song folder.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}, "title": {"type": "string"}}
+            }
+        },
+        {
+            "name": "song_record_status",
+            "description": "Recording state: active, elapsed_ms, event count.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "song_meta_get",
+            "description": "Get the loaded .fpm file path and editable metadata (title, author, instrument, comment).",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "song_meta_set",
+            "description": "Update the loaded .fpm metadata in memory (title, author, instrument, comment).",
+            "inputSchema": {"type": "object", "properties": {"title": {"type": "string"}, "author": {"type": "string"}, "instrument": {"type": "string"}, "comment": {"type": "string"}}}
+        },
+        {
+            "name": "song_meta_save",
+            "description": "Save the current .fpm metadata back to its file.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "song_meta_save_as",
+            "description": "Save the current .fpm (events + metadata) to a new path and keep using it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"]
+            }
+        }
+    ]);
+    let extra5 = json!([
+        {
+            "name": "export_get",
+            "description": "Export dialog state: format/output/options/running/progress/status/error/done.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "export_open",
+            "description": "Open the export dialog for the currently loaded song.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "export_close",
+            "description": "Close the export dialog (only when no export is running).",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "export_cancel",
+            "description": "Cancel the running export.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "export_set",
+            "description": "Set export options: format (mp3/wav/mp4/midi), output, sample_rate, wav_bits, mp3_kbps, mp4_res_idx/width+height, fps or mp4_fps_num/den, mp4_video_mbps, mp4_audio_kbps, mp4_export_audio, playback_speed, overwrite_existing, encoder (builtin/ffmpeg), gpu (auto/off/nvenc/qsv/amf), render_gpu (main/dx12/adapter name), midi_ppqn.",
+            "inputSchema": {"type": "object", "additionalProperties": true}
+        },
+        {
+            "name": "export_start",
+            "description": "Start export (applies optional options first). Fails cleanly if output exists and overwrite_existing is false.",
+            "inputSchema": {"type": "object", "additionalProperties": true}
+        }
+    ]);
+    let extra6 = json!([
+        {
+            "name": "runtime_get",
+            "description": "Full runtime snapshot: audio hosts/devices/status, export dialog, VST manager, engine params/user models, channel colours, settings/log tabs, current keymap bindings, config.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "audio_get",
+            "description": "Audio subsystem snapshot: current API/device/sample rate/buffer/running/error and all hosts/devices.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "audio_control",
+            "description": "Audio action: asio_panel (open ASIO control panel) or restart (rebuild output stream).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"action": {"type": "string", "enum": ["asio_panel", "restart"]}},
+                "required": ["action"]
+            }
+        },
+        {
+            "name": "vst_get",
+            "description": "VST manager snapshot: loaded plugin/instance/editor state, scanned plugin list, favourites, recent, scan folders, loading/scanning/error.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "vst_scan",
+            "description": "Rescan VST plugins asynchronously.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "vst_load",
+            "description": "Load a VST instrument by path, scanned name, or favourite id/name. fresh=true skips restoring saved UI/parameter state.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "name": {"type": "string"},
+                    "favorite": {"type": "string"},
+                    "fresh": {"type": "boolean"}
+                }
+            }
+        },
+        {
+            "name": "vst_editor",
+            "description": "Control the loaded VST editor: action open/close/toggle (or on: true/false).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["open", "close", "toggle"]},
+                    "on": {"type": "boolean"}
+                }
+            }
+        },
+        {
+            "name": "vst_reset",
+            "description": "Reset the loaded VST instrument: clear saved state and reload factory defaults.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "vst_save_state",
+            "description": "Save the loaded VST instrument's current state to its saved slot.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "vst_favorite",
+            "description": "Manage VST favourite state slots: op add/remove/rename/copy/move/clear; args path?, id?, name?, target?, after?.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "op": {"type": "string", "enum": ["add", "remove", "rename", "copy", "move", "clear"]},
+                    "path": {"type": "string"},
+                    "id": {"type": "string"},
+                    "name": {"type": "string"},
+                    "target": {"type": "string"},
+                    "after": {"type": "boolean"}
+                },
+                "required": ["op"]
+            }
+        },
+        {
+            "name": "vst_recent",
+            "description": "Manage VST recent list: op remove/clear; args path? or index?.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "op": {"type": "string", "enum": ["remove", "clear"]},
+                    "path": {"type": "string"},
+                    "index": {"type": "integer", "minimum": 0}
+                },
+                "required": ["op"]
+            }
+        },
+        {
+            "name": "vst_scan_paths",
+            "description": "Add or remove a VST scan folder.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"add": {"type": "string"}, "remove": {"type": "string"}}
+            }
+        },
+        {
+            "name": "vst_set",
+            "description": "Set VST manager tab (instruments/effects/settings) and/or grouping (flat/folder/vendor/type/recent/favorites).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"tab": {"type": "string"}, "group": {"type": "string"}}
+            }
+        }
+    ]);
+    let extra7 = json!([
+        {
+            "name": "engine_get",
+            "description": "Engine snapshot: built-in engine/preset, Prelude params + current patch, user models/dirty, Nocturne preset/user models/dirty and full Nocturne model JSON.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "engine_set",
+            "description": "Patch engine parameters: prelude_params {tune_cents,width,sustain_voices}, prelude_patch {any PreludePatch fields}, prelude_reset_patch: true, nocturne_model {deep-merged into current PianoModel}.",
+            "inputSchema": {"type": "object", "additionalProperties": true}
+        },
+        {
+            "name": "engine_user",
+            "description": "Manage user engine models: kind=prelude|nocturne, op=select|save|save_as|remove|import; name for select/save_as/remove, path for import.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "enum": ["prelude", "nocturne"]},
+                    "op": {"type": "string", "enum": ["select", "save", "save_as", "remove", "import"]},
+                    "name": {"type": "string"},
+                    "path": {"type": "string"}
+                },
+                "required": ["kind", "op"]
+            }
+        },
+        {
+            "name": "keymap_get",
+            "description": "Current keymap snapshot: name/user/base_vel, note bindings (vk/offset/hand), function bindings, edit_mode.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "keymap_bind",
+            "description": "Bind a physical computer key to a note. key: key name or VK; note: note name like c4/c#4 or MIDI number; or offset; hand: 0/1.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": ["string", "integer"]},
+                    "note": {"type": ["string", "integer"]},
+                    "offset": {"type": "integer"},
+                    "hand": {"type": "integer", "minimum": 0, "maximum": 1}
+                },
+                "required": ["key"]
+            }
+        },
+        {
+            "name": "keymap_unbind",
+            "description": "Remove a key binding (note or function) from the current keymap.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"key": {"type": ["string", "integer"]}},
+                "required": ["key"]
+            }
+        },
+        {
+            "name": "keymap_func",
+            "description": "Bind a physical key to a keymap function: kind key_up/key_down/oct_up/oct_down/vel_up/vel_down/sustain/sustain_switch/group_up/group_down/group_set/play/pause/record/stop/play_pause/record_stop, hand, step.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": ["string", "integer"]},
+                    "kind": {"type": "string"},
+                    "hand": {"type": "integer", "minimum": 0, "maximum": 1},
+                    "step": {"type": "integer"}
+                },
+                "required": ["key", "kind"]
+            }
+        },
+        {
+            "name": "keymap_base_vel",
+            "description": "Set keymap default per-hand velocities [left, right] (0-127).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "left": {"type": "integer", "minimum": 0, "maximum": 127},
+                    "right": {"type": "integer", "minimum": 0, "maximum": 127}
+                },
+                "required": ["left", "right"]
+            }
+        },
+        {
+            "name": "keymap_save_as",
+            "description": "Save the current keymap as a user map (name) and make it active.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "keymap_delete",
+            "description": "Delete a user keymap by name.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "keymap_edit_mode",
+            "description": "Enable or disable keyboard layout edit mode.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"on": {"type": "boolean"}},
+                "required": ["on"]
+            }
+        }
+    ]);
+    let extra8 = json!([
+        {
+            "name": "channels_get",
+            "description": "Channel colours for slots -2/-1/0/1 (rgb + hex).",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "channels_set",
+            "description": "Set channel colours: colors object keyed by -2/-1/0/1 or array of 4 RGB arrays / #rrggbb strings.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"colors": {}},
+                "required": ["colors"]
+            }
+        },
+        {
+            "name": "settings_tab",
+            "description": "Switch the Settings window active tab: audio/midi/sound/engine/file/channels/interface/advanced/about.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"tab": {"type": "string"}},
+                "required": ["tab"]
+            }
+        },
+        {
+            "name": "terminal",
+            "description": "Terminal controls: tab=output|midi_in|midi_out|mcp, clear=output|midi_in|midi_out|all.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"tab": {"type": "string"}, "clear": {"type": "string"}}
+            }
+        },
+        {
+            "name": "midi_cc",
+            "description": "Send a MIDI Control Change (0-127) through the synth/GS/VST/MIDI-out path.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "cc": {"type": "integer", "minimum": 0, "maximum": 127},
+                    "value": {"type": "integer", "minimum": 0, "maximum": 127}
+                },
+                "required": ["cc", "value"]
+            }
+        },
+        {
+            "name": "midi_pitch_bend",
+            "description": "Send pitch bend: raw 14-bit value (0-16383, 8192 center) or semitones (-2..2).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "value": {"type": "integer", "minimum": 0, "maximum": 16383},
+                    "semitones": {"type": "number", "minimum": -2, "maximum": 2}
+                }
+            }
+        },
+        {
+            "name": "midi_log_get",
+            "description": "Read MIDI IN / MIDI OUT log buffers (dir=in|out|both, lines default 200).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"dir": {"type": "string"}, "lines": {"type": "integer"}}
+            }
+        },
+        {
+            "name": "midi_log_clear",
+            "description": "Clear MIDI IN / MIDI OUT log buffers (dir=in|out|both).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"dir": {"type": "string"}}
+            }
+        },
+        {
+            "name": "keyboard_play",
+            "description": "Play a sequence through the computer-keyboard keymap (keys light up on the on-screen layout). events: [{key|vk, time_ms, duration_ms}]; loop=true repeats until keyboard_play_stop.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "events": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "key": {"type": ["string", "integer"]},
+                                "vk": {"type": "integer"},
+                                "time_ms": {"type": "integer", "default": 0},
+                                "duration_ms": {"type": "integer", "default": 120}
+                            }
+                        }
+                    },
+                    "loop": {"type": "boolean", "default": false},
+                    "gap_ms": {"type": "integer", "default": 80}
+                },
+                "required": ["events"]
+            }
+        },
+        {
+            "name": "keyboard_play_stop",
+            "description": "Stop keyboard_play playback and release all held simulated keys.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        }
+    ]);
+    let extra9 = json!([
+        {
+            "name": "window_set",
+            "description": "Set app window geometry: window (default main), x+y, width+height, maximized.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": {"type": "string", "default": "main"},
+                    "x": {"type": "number"},
+                    "y": {"type": "number"},
+                    "width": {"type": "number"},
+                    "height": {"type": "number"},
+                    "maximized": {"type": "boolean"}
+                }
+            }
+        },
+        {
+            "name": "app_info",
+            "description": "App/build info: version, window title, pid, config/data/song dirs, MCP port/endpoint.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        }
+    ]);
     if let (Some(list), Some(more)) = (defs.as_array_mut(), tail.as_array()) {
         list.extend(more.iter().cloned());
+    }
+    for extra in [&extra4, &extra5, &extra6, &extra7, &extra8, &extra9] {
+        if let Some(more) = extra.as_array() {
+            if let Some(list) = defs.as_array_mut() {
+                list.extend(more.iter().cloned());
+            }
+        }
     }
     let extra = json!([
         {
@@ -594,7 +1019,32 @@ const SETTINGS_KEYS: &[&str] = &[
     "audio_api",
     "wasapi_mode",
     "audio_device",
+    "mcp_host",
+    "mcp_port",
 ];
+
+fn queue_runtime_patch(patch: serde_json::Map<String, Value>) -> Value {
+    let keys: Vec<String> = patch.keys().cloned().collect();
+    let patch_val = Value::Object(patch);
+    super::viewport::push_action(Action::RuntimeApply {
+        patch: patch_val.to_string(),
+    });
+    json!({"ok": true, "queued": true, "keys": keys})
+}
+
+fn resolve_song_output_path(raw: &str, ext: &str) -> std::path::PathBuf {
+    let mut p = std::path::PathBuf::from(raw);
+    if !p.is_absolute() {
+        p = crate::paths::song_dir().join(p);
+    }
+    if p.extension().is_none() {
+        p.set_extension(ext);
+    }
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    p
+}
 
 fn queue_settings_patch(patch: serde_json::Map<String, Value>) -> Value {
     let keys: Vec<String> = patch.keys().cloned().collect();
@@ -783,6 +1233,14 @@ fn resolve_song_path(raw: &str) -> std::path::PathBuf {
 fn song_status_json() -> Value {
     let progress = crate::song::song_progress();
     let last = crate::song::last_song();
+    let meta = crate::song::fpm_meta_state().map(|(_, m)| {
+        json!({
+            "title": m.title,
+            "author": m.author,
+            "instrument": m.instrument,
+            "comment": m.comment,
+        })
+    });
     json!({
         "playing": crate::song::is_playing(),
         "paused": crate::song::is_paused(),
@@ -794,6 +1252,7 @@ fn song_status_json() -> Value {
         "path": last.as_ref().map(|(p, _, _)| p.display().to_string()),
         "loop": crate::song::loop_enabled(),
         "speed": crate::song::playback_speed(),
+        "meta": meta,
     })
 }
 
@@ -1414,6 +1873,752 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
                 return err;
             }
             queue_settings_patch(patch)
+        }
+        "song_record_start" => {
+            if crate::song::is_recording() {
+                return json!({"ok": true, "recording": true, "already": true});
+            }
+            if crate::song::is_playing() {
+                super::viewport::push_action(Action::SongStop);
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            }
+            crate::song::start_recording();
+            crate::log::log("song: recording started (MCP)");
+            json!({"ok": true, "recording": true})
+        }
+        "song_record_stop" => {
+            if !crate::song::is_recording() {
+                return json!({"error": "not recording"});
+            }
+            let (_, elapsed_ms, _) = crate::song::recording_stats();
+            let events = crate::song::stop_recording();
+            let path = match args.get("path").and_then(|v| v.as_str()) {
+                Some(p) if !p.trim().is_empty() => resolve_song_output_path(p, "fpm"),
+                _ => {
+                    let secs = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    crate::paths::song_dir().join(format!("kwpiano-{secs}.fpm"))
+                }
+            };
+            let title = args
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    path.file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Recording")
+                        .to_string()
+                });
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+                crate::config::update(|c| {
+                    c.last_song_dir = Some(parent.to_string_lossy().to_string());
+                });
+            }
+            match crate::song::save_recording(&path, &title, &events) {
+                Ok(()) => {
+                    crate::log::log(format!(
+                        "song: saved MCP recording ({} events) to {}",
+                        events.len(),
+                        path.display()
+                    ));
+                    json!({
+                        "ok": true,
+                        "path": path.display().to_string(),
+                        "title": title,
+                        "events": events.len(),
+                        "duration_ms": elapsed_ms,
+                    })
+                }
+                Err(e) => json!({"error": e}),
+            }
+        }
+        "song_record_status" => {
+            let (active, elapsed_ms, events) = crate::song::recording_stats();
+            json!({"recording": active, "elapsed_ms": elapsed_ms, "events": events})
+        }
+        "song_meta_get" => match crate::song::fpm_meta_state() {
+            Some((path, meta)) => json!({
+                "loaded": true,
+                "path": path.display().to_string(),
+                "meta": {"title": meta.title, "author": meta.author, "instrument": meta.instrument, "comment": meta.comment},
+            }),
+            None => json!({"loaded": false, "meta": null}),
+        },
+        "song_meta_set" => {
+            let mut meta = crate::song::fpm_meta_state()
+                .map(|(_, m)| m)
+                .unwrap_or_default();
+            if let Some(v) = args.get("title").and_then(|v| v.as_str()) {
+                meta.title = v.to_string();
+            }
+            if let Some(v) = args.get("author").and_then(|v| v.as_str()) {
+                meta.author = v.to_string();
+            }
+            if let Some(v) = args.get("instrument").and_then(|v| v.as_str()) {
+                meta.instrument = v.to_string();
+            }
+            if let Some(v) = args.get("comment").and_then(|v| v.as_str()) {
+                meta.comment = v.to_string();
+            }
+            match crate::song::update_song_meta(meta.clone()) {
+                Ok(()) => {
+                    if let Some(ctx) = super::viewport::egui_ctx() {
+                        ctx.request_repaint();
+                    }
+                    json!({
+                        "ok": true,
+                        "meta": {"title": meta.title, "author": meta.author, "instrument": meta.instrument, "comment": meta.comment},
+                    })
+                }
+                Err(e) => json!({"error": e}),
+            }
+        }
+        "song_meta_save" => match crate::song::save_song_meta() {
+            Ok(()) => {
+                if let Some(ctx) = super::viewport::egui_ctx() {
+                    ctx.request_repaint();
+                }
+                json!({"ok": true})
+            }
+            Err(e) => json!({"error": e}),
+        },
+        "song_meta_save_as" => {
+            let Some(raw) = args.get("path").and_then(|v| v.as_str()) else {
+                return json!({"error": "missing path"});
+            };
+            let path = resolve_song_output_path(raw, "fpm");
+            match crate::song::save_song_meta_as(&path) {
+                Ok(()) => {
+                    if let Some(parent) = path.parent() {
+                        crate::config::update(|c| {
+                            c.last_song_dir = Some(parent.to_string_lossy().to_string());
+                        });
+                    }
+                    if let Some(ctx) = super::viewport::egui_ctx() {
+                        ctx.request_repaint();
+                    }
+                    json!({"ok": true, "path": path.display().to_string()})
+                }
+                Err(e) => json!({"error": e}),
+            }
+        }
+        "export_get" => {
+            let snap = crate::ui::runtime_snapshot();
+            snap.get("export")
+                .cloned()
+                .unwrap_or_else(|| json!({"error": "runtime snapshot not ready"}))
+        }
+        "export_open" => {
+            let mut patch = serde_json::Map::new();
+            patch.insert("export".to_string(), json!({"open": true}));
+            queue_runtime_patch(patch)
+        }
+        "export_close" => {
+            let mut patch = serde_json::Map::new();
+            patch.insert("export".to_string(), json!({"close": true}));
+            queue_runtime_patch(patch)
+        }
+        "export_cancel" => {
+            let mut patch = serde_json::Map::new();
+            patch.insert("export".to_string(), json!({"cancel": true}));
+            queue_runtime_patch(patch)
+        }
+        "export_set" => {
+            let Some(obj) = args.as_object() else {
+                return json!({"error": "export_set expects an object"});
+            };
+            if obj.is_empty() {
+                return json!({"error": "empty export options"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("export".to_string(), Value::Object(obj.clone()));
+            queue_runtime_patch(patch)
+        }
+        "export_start" => {
+            let mut ex = args.as_object().cloned().unwrap_or_default();
+            ex.insert("start".to_string(), json!(true));
+            let mut patch = serde_json::Map::new();
+            patch.insert("export".to_string(), Value::Object(ex));
+            queue_runtime_patch(patch)
+        }
+        "runtime_get" => crate::ui::runtime_snapshot(),
+        "audio_get" => {
+            let snap = crate::ui::runtime_snapshot();
+            snap.get("audio")
+                .cloned()
+                .unwrap_or_else(|| json!({"error": "runtime snapshot not ready"}))
+        }
+        "audio_control" => {
+            let Some(action) = args.get("action").and_then(|v| v.as_str()) else {
+                return json!({"error": "missing action (asio_panel|restart)"});
+            };
+            let mut patch = serde_json::Map::new();
+            let mut aud = serde_json::Map::new();
+            match action.to_ascii_lowercase().as_str() {
+                "asio_panel" => {
+                    aud.insert("asio_panel".to_string(), json!(true));
+                }
+                "restart" => {
+                    aud.insert("restart".to_string(), json!(true));
+                }
+                other => return json!({"error": format!("unknown audio action: {other}")}),
+            }
+            patch.insert("audio".to_string(), Value::Object(aud));
+            queue_runtime_patch(patch)
+        }
+        "vst_get" => {
+            let snap = crate::ui::runtime_snapshot();
+            snap.get("vst")
+                .cloned()
+                .unwrap_or_else(|| json!({"error": "runtime snapshot not ready"}))
+        }
+        "vst_scan" => {
+            let mut patch = serde_json::Map::new();
+            patch.insert("vst".to_string(), json!({"scan": true}));
+            queue_runtime_patch(patch)
+        }
+        "vst_load" => {
+            let mut v = serde_json::Map::new();
+            if let Some(p) = args.get("path").and_then(|v| v.as_str()) {
+                v.insert("load_path".to_string(), json!(p));
+            }
+            if let Some(n) = args.get("name").and_then(|v| v.as_str()) {
+                v.insert("load_name".to_string(), json!(n));
+            }
+            if let Some(f) = args.get("favorite").and_then(|v| v.as_str()) {
+                v.insert("load_favorite".to_string(), json!(f));
+            }
+            if let Some(fresh) = args.get("fresh").and_then(|v| v.as_bool()) {
+                v.insert("fresh".to_string(), json!(fresh));
+            }
+            if v.is_empty() {
+                return json!({"error": "provide path, name, or favorite"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("vst".to_string(), Value::Object(v));
+            queue_runtime_patch(patch)
+        }
+        "vst_editor" => {
+            let action = if let Some(on) = args.get("on").and_then(|v| v.as_bool()) {
+                if on { "open" } else { "close" }.to_string()
+            } else {
+                args.get("action")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("toggle")
+                    .to_ascii_lowercase()
+            };
+            if !matches!(action.as_str(), "open" | "close" | "toggle") {
+                return json!({"error": "action must be open, close, or toggle"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("vst".to_string(), json!({"editor": action}));
+            queue_runtime_patch(patch)
+        }
+        "vst_reset" => {
+            let mut patch = serde_json::Map::new();
+            patch.insert("vst".to_string(), json!({"reset": true}));
+            queue_runtime_patch(patch)
+        }
+        "vst_save_state" => {
+            let mut patch = serde_json::Map::new();
+            patch.insert("vst".to_string(), json!({"save_state": true}));
+            queue_runtime_patch(patch)
+        }
+        "vst_favorite" => {
+            let Some(op) = args.get("op").and_then(|v| v.as_str()) else {
+                return json!({"error": "missing op"});
+            };
+            if !matches!(op, "add" | "remove" | "rename" | "copy" | "move" | "clear") {
+                return json!({"error": "op must be add, remove, rename, copy, move, or clear"});
+            }
+            let mut fav = args.as_object().cloned().unwrap_or_default();
+            fav.insert("op".to_string(), json!(op.to_ascii_lowercase()));
+            let mut patch = serde_json::Map::new();
+            patch.insert("vst".to_string(), json!({"favorite": Value::Object(fav)}));
+            queue_runtime_patch(patch)
+        }
+        "vst_recent" => {
+            let Some(op) = args.get("op").and_then(|v| v.as_str()) else {
+                return json!({"error": "missing op"});
+            };
+            if !matches!(op, "remove" | "clear") {
+                return json!({"error": "op must be remove or clear"});
+            }
+            let mut rec = args.as_object().cloned().unwrap_or_default();
+            rec.insert("op".to_string(), json!(op.to_ascii_lowercase()));
+            let mut patch = serde_json::Map::new();
+            patch.insert("vst".to_string(), json!({"recent": Value::Object(rec)}));
+            queue_runtime_patch(patch)
+        }
+        "vst_scan_paths" => {
+            let mut v = serde_json::Map::new();
+            if let Some(a) = args.get("add").and_then(|v| v.as_str()) {
+                v.insert("scan_path_add".to_string(), json!(a));
+            }
+            if let Some(r) = args.get("remove").and_then(|v| v.as_str()) {
+                v.insert("scan_path_remove".to_string(), json!(r));
+            }
+            if v.is_empty() {
+                return json!({"error": "provide add and/or remove folder"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("vst".to_string(), Value::Object(v));
+            queue_runtime_patch(patch)
+        }
+        "vst_set" => {
+            let mut v = serde_json::Map::new();
+            if let Some(t) = args.get("tab").and_then(|v| v.as_str()) {
+                if !matches!(t, "instruments" | "effects" | "settings") {
+                    return json!({"error": "tab must be instruments, effects, or settings"});
+                }
+                v.insert("tab".to_string(), json!(t));
+            }
+            if let Some(g) = args.get("group").and_then(|v| v.as_str()) {
+                if !matches!(
+                    g,
+                    "flat" | "folder" | "vendor" | "type" | "recent" | "favorites"
+                ) {
+                    return json!({"error": "invalid group"});
+                }
+                v.insert("group".to_string(), json!(g));
+            }
+            if v.is_empty() {
+                return json!({"error": "provide tab and/or group"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("vst".to_string(), Value::Object(v));
+            queue_runtime_patch(patch)
+        }
+        "engine_get" => {
+            let snap = crate::ui::runtime_snapshot();
+            snap.get("engine")
+                .cloned()
+                .unwrap_or_else(|| json!({"error": "runtime snapshot not ready"}))
+        }
+        "engine_set" => {
+            let mut e = serde_json::Map::new();
+            for key in [
+                "prelude_params",
+                "prelude_patch",
+                "prelude_reset_patch",
+                "nocturne_model",
+            ] {
+                if let Some(v) = args.get(key) {
+                    e.insert(key.to_string(), v.clone());
+                }
+            }
+            if e.is_empty() {
+                return json!({"error": "provide prelude_params, prelude_patch, prelude_reset_patch, or nocturne_model"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("engine".to_string(), Value::Object(e));
+            queue_runtime_patch(patch)
+        }
+        "engine_user" => {
+            let Some(kind) = args.get("kind").and_then(|v| v.as_str()) else {
+                return json!({"error": "missing kind (prelude|nocturne)"});
+            };
+            let Some(op) = args.get("op").and_then(|v| v.as_str()) else {
+                return json!({"error": "missing op"});
+            };
+            let name = args.get("name").and_then(|v| v.as_str());
+            let mut e = serde_json::Map::new();
+            match (kind, op) {
+                ("prelude", "select") | ("nocturne", "select") => {
+                    let Some(name) = name else {
+                        return json!({"error": "name required"});
+                    };
+                    let key = if kind == "prelude" {
+                        "prelude_user"
+                    } else {
+                        "nocturne_user"
+                    };
+                    e.insert(key.to_string(), json!(name));
+                }
+                ("prelude", "save") | ("nocturne", "save") => {
+                    let key = if kind == "prelude" {
+                        "prelude_save"
+                    } else {
+                        "nocturne_save"
+                    };
+                    e.insert(key.to_string(), json!(true));
+                }
+                ("prelude", "save_as") | ("nocturne", "save_as") => {
+                    let Some(name) = name else {
+                        return json!({"error": "name required"});
+                    };
+                    let key = if kind == "prelude" {
+                        "prelude_save_as"
+                    } else {
+                        "nocturne_save_as"
+                    };
+                    e.insert(key.to_string(), json!(name));
+                }
+                ("prelude", "remove") | ("nocturne", "remove") => {
+                    let Some(name) = name else {
+                        return json!({"error": "name required"});
+                    };
+                    let key = if kind == "prelude" {
+                        "prelude_remove"
+                    } else {
+                        "nocturne_remove"
+                    };
+                    e.insert(key.to_string(), json!(name));
+                }
+                ("prelude", "import") | ("nocturne", "import") => {
+                    let Some(path) = args.get("path").and_then(|v| v.as_str()) else {
+                        return json!({"error": "path required for import"});
+                    };
+                    let key = if kind == "prelude" {
+                        "prelude_import"
+                    } else {
+                        "nocturne_import"
+                    };
+                    e.insert(key.to_string(), json!(path));
+                }
+                _ => {
+                    return json!({"error": "kind must be prelude|nocturne and op select|save|save_as|remove"});
+                }
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("engine".to_string(), Value::Object(e));
+            queue_runtime_patch(patch)
+        }
+        "keymap_get" => {
+            let snap = crate::ui::runtime_snapshot();
+            snap.get("keymap")
+                .cloned()
+                .unwrap_or_else(|| json!({"error": "runtime snapshot not ready"}))
+        }
+        "keymap_bind" => {
+            let Some(key) = args.get("key") else {
+                return json!({"error": "missing key"});
+            };
+            let mut bind = serde_json::Map::new();
+            bind.insert("key".to_string(), key.clone());
+            for k in ["note", "offset", "hand"] {
+                if let Some(v) = args.get(k) {
+                    bind.insert(k.to_string(), v.clone());
+                }
+            }
+            if !bind.contains_key("note") && !bind.contains_key("offset") {
+                return json!({"error": "provide note (name or MIDI number) or offset"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("keymap".to_string(), json!({"bind": Value::Object(bind)}));
+            queue_runtime_patch(patch)
+        }
+        "keymap_unbind" => {
+            let Some(key) = args.get("key") else {
+                return json!({"error": "missing key"});
+            };
+            let mut patch = serde_json::Map::new();
+            patch.insert("keymap".to_string(), json!({"unbind": {"key": key}}));
+            queue_runtime_patch(patch)
+        }
+        "keymap_func" => {
+            let Some(key) = args.get("key") else {
+                return json!({"error": "missing key"});
+            };
+            let Some(kind) = args.get("kind").and_then(|v| v.as_str()) else {
+                return json!({"error": "missing kind"});
+            };
+            let mut func = serde_json::Map::new();
+            func.insert("key".to_string(), key.clone());
+            func.insert("kind".to_string(), json!(kind));
+            for k in ["hand", "step"] {
+                if let Some(v) = args.get(k) {
+                    func.insert(k.to_string(), v.clone());
+                }
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("keymap".to_string(), json!({"func": Value::Object(func)}));
+            queue_runtime_patch(patch)
+        }
+        "keymap_base_vel" => {
+            let (Some(l), Some(r)) = (
+                args.get("left").and_then(|v| v.as_u64()),
+                args.get("right").and_then(|v| v.as_u64()),
+            ) else {
+                return json!({"error": "left and right are required"});
+            };
+            if l > 127 || r > 127 {
+                return json!({"error": "velocities must be 0-127"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("keymap".to_string(), json!({"base_vel": [l, r]}));
+            queue_runtime_patch(patch)
+        }
+        "keymap_save_as" => {
+            let Some(name) = args.get("name").and_then(|v| v.as_str()) else {
+                return json!({"error": "missing name"});
+            };
+            if name.trim().is_empty() {
+                return json!({"error": "name is empty"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("keymap".to_string(), json!({"save_as": name}));
+            queue_runtime_patch(patch)
+        }
+        "keymap_delete" => {
+            let Some(name) = args.get("name").and_then(|v| v.as_str()) else {
+                return json!({"error": "missing name"});
+            };
+            let mut patch = serde_json::Map::new();
+            patch.insert("keymap".to_string(), json!({"delete": name}));
+            queue_runtime_patch(patch)
+        }
+        "keymap_edit_mode" => {
+            let Some(on) = args.get("on").and_then(|v| v.as_bool()) else {
+                return json!({"error": "missing on"});
+            };
+            let mut patch = serde_json::Map::new();
+            patch.insert("keymap".to_string(), json!({"edit_mode": on}));
+            queue_runtime_patch(patch)
+        }
+        "channels_get" => {
+            let snap = crate::ui::runtime_snapshot();
+            json!({"channels": snap.get("channels").cloned().unwrap_or(Value::Null)})
+        }
+        "channels_set" => {
+            let Some(colors) = args.get("colors") else {
+                return json!({"error": "missing colors"});
+            };
+            let mut patch = serde_json::Map::new();
+            patch.insert("channels".to_string(), json!({"colors": colors}));
+            queue_runtime_patch(patch)
+        }
+        "settings_tab" => {
+            let Some(tab) = args.get("tab").and_then(|v| v.as_str()) else {
+                return json!({"error": "missing tab"});
+            };
+            if !matches!(
+                tab.to_ascii_lowercase().as_str(),
+                "audio"
+                    | "midi"
+                    | "sound"
+                    | "engine"
+                    | "file"
+                    | "channels"
+                    | "interface"
+                    | "advanced"
+                    | "about"
+            ) {
+                return json!({"error": "unknown settings tab"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert(
+                "settings".to_string(),
+                json!({"tab": tab.to_ascii_lowercase()}),
+            );
+            queue_runtime_patch(patch)
+        }
+        "terminal" => {
+            let mut t = serde_json::Map::new();
+            if let Some(tab) = args.get("tab").and_then(|v| v.as_str()) {
+                t.insert("tab".to_string(), json!(tab));
+            }
+            if let Some(clear) = args.get("clear").and_then(|v| v.as_str()) {
+                t.insert("clear".to_string(), json!(clear));
+            }
+            if t.is_empty() {
+                return json!({"error": "provide tab and/or clear"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("terminal".to_string(), Value::Object(t));
+            queue_runtime_patch(patch)
+        }
+        "midi_cc" => {
+            let (Some(cc), Some(val)) = (
+                args.get("cc").and_then(|v| v.as_u64()),
+                args.get("value").and_then(|v| v.as_u64()),
+            ) else {
+                return json!({"error": "cc and value are required"});
+            };
+            if cc > 127 || val > 127 {
+                return json!({"error": "cc and value must be 0-127"});
+            }
+            super::viewport::push_action(Action::MidiControl {
+                cc: cc as u8,
+                val: val as u8,
+            });
+            json!({"ok": true, "cc": cc, "value": val})
+        }
+        "midi_pitch_bend" => {
+            let raw = if let Some(v) = args.get("value").and_then(|v| v.as_u64()) {
+                v.min(16383) as u16
+            } else if let Some(semis) = args.get("semitones").and_then(|v| v.as_f64()) {
+                let semis = semis.clamp(-2.0, 2.0);
+                ((8192.0 + semis / 2.0 * 8191.0).round().clamp(0.0, 16383.0)) as u16
+            } else {
+                return json!({"error": "provide value (0-16383) or semitones (-2..2)"});
+            };
+            super::viewport::push_action(Action::MidiPitchBend { value: raw });
+            let semis = (raw as f32 - 8192.0) / 8191.0 * 2.0;
+            json!({"ok": true, "value": raw, "semitones": semis})
+        }
+        "midi_log_get" => {
+            let dir = args
+                .get("dir")
+                .and_then(|v| v.as_str())
+                .unwrap_or("both")
+                .to_ascii_lowercase();
+            let lines = args.get("lines").and_then(|v| v.as_u64()).unwrap_or(200) as usize;
+            let tail = |v: Vec<String>| -> Vec<String> {
+                let start = v.len().saturating_sub(lines);
+                v[start..].to_vec()
+            };
+            match dir.as_str() {
+                "in" => json!({"midi_in": tail(crate::midi::midi_in_log_snapshot())}),
+                "out" => json!({"midi_out": tail(crate::midi::midi_out_log_snapshot())}),
+                _ => json!({
+                    "midi_in": tail(crate::midi::midi_in_log_snapshot()),
+                    "midi_out": tail(crate::midi::midi_out_log_snapshot()),
+                }),
+            }
+        }
+        "midi_log_clear" => {
+            let dir = args
+                .get("dir")
+                .and_then(|v| v.as_str())
+                .unwrap_or("both")
+                .to_ascii_lowercase();
+            match dir.as_str() {
+                "in" => crate::midi::clear_midi_in_log(),
+                "out" => crate::midi::clear_midi_out_log(),
+                _ => {
+                    crate::midi::clear_midi_in_log();
+                    crate::midi::clear_midi_out_log();
+                }
+            }
+            json!({"ok": true, "dir": dir})
+        }
+        "keyboard_play" => {
+            let Some(arr) = args.get("events").and_then(|v| v.as_array()) else {
+                return json!({"error": "events must be an array of {key|vk, time_ms, duration_ms}"});
+            };
+            if arr.is_empty() {
+                return json!({"error": "events is empty"});
+            }
+            let mut events: Vec<(u64, u8, u32, Action)> = Vec::with_capacity(arr.len() * 2);
+            let mut vks: Vec<u16> = Vec::new();
+            let mut seq = 0u32;
+            let mut total_ms = 0u64;
+            for item in arr {
+                let vk = item
+                    .get("vk")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|n| (n <= u16::MAX as u64).then_some(n as u16))
+                    .or_else(|| {
+                        let key = item.get("key")?;
+                        if let Some(n) = key.as_u64() {
+                            return (n <= u16::MAX as u64).then_some(n as u16);
+                        }
+                        key.as_str().and_then(crate::keymap::vk_from_name)
+                    });
+                let Some(vk) = vk else {
+                    return json!({"error": "each event needs a valid key name or vk"});
+                };
+                let time_ms = item
+                    .get("time_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0)
+                    .min(3_600_000);
+                let dur = item
+                    .get("duration_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(120)
+                    .clamp(10, 60_000);
+                events.push((time_ms, 1, seq, Action::KeyDown(vk)));
+                seq += 1;
+                events.push((time_ms + dur, 0, seq, Action::KeyUp(vk)));
+                seq += 1;
+                total_ms = total_ms.max(time_ms + dur);
+                if !vks.contains(&vk) {
+                    vks.push(vk);
+                }
+            }
+            events.sort_by_key(|(at, order, seq, _)| (*at, *order, *seq));
+            let gen_id = KEY_PLAY_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+            let prev: Vec<u16> = KEY_PLAY_HELD
+                .lock()
+                .map(|mut g| std::mem::take(&mut *g))
+                .unwrap_or_default();
+            for vk in prev {
+                super::viewport::push_action(Action::KeyUp(vk));
+            }
+            if let Ok(mut g) = KEY_PLAY_HELD.lock() {
+                g.extend(vks.iter().copied());
+            }
+            let loop_flag = args.get("loop").and_then(|v| v.as_bool()).unwrap_or(false);
+            let gap_ms = args
+                .get("gap_ms")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(80)
+                .min(60_000);
+            let count = arr.len();
+            std::thread::spawn(move || {
+                loop {
+                    let start = std::time::Instant::now();
+                    for (at, _, _, action) in &events {
+                        if KEY_PLAY_GEN.load(Ordering::Relaxed) != gen_id {
+                            return;
+                        }
+                        let due = std::time::Duration::from_millis(*at);
+                        if let Some(rem) = due.checked_sub(start.elapsed()) {
+                            std::thread::sleep(rem);
+                        }
+                        if KEY_PLAY_GEN.load(Ordering::Relaxed) != gen_id {
+                            return;
+                        }
+                        super::viewport::push_action(action.clone());
+                    }
+                    if !loop_flag {
+                        if let Ok(mut g) = KEY_PLAY_HELD.lock() {
+                            g.clear();
+                        }
+                        return;
+                    }
+                    if KEY_PLAY_GEN.load(Ordering::Relaxed) != gen_id {
+                        return;
+                    }
+                    if gap_ms > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(gap_ms));
+                    }
+                }
+            });
+            json!({"ok": true, "events": count, "total_ms": total_ms, "loop": loop_flag, "gap_ms": gap_ms})
+        }
+        "keyboard_play_stop" => {
+            let gen_id = KEY_PLAY_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+            let prev: Vec<u16> = KEY_PLAY_HELD
+                .lock()
+                .map(|mut g| std::mem::take(&mut *g))
+                .unwrap_or_default();
+            let count = prev.len();
+            for vk in prev {
+                super::viewport::push_action(Action::KeyUp(vk));
+            }
+            json!({"ok": true, "released_keys": count, "gen": gen_id})
+        }
+        "window_set" => super::viewport::window_set(args),
+        "app_info" => {
+            let cfg = crate::config::load();
+            let data_dir = crate::paths::data_dir();
+            json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "window_title": crate::window_title(),
+                "pid": std::process::id(),
+                "config_path": crate::config::config_path().map(|p| p.display().to_string()),
+                "data_dir": data_dir.display().to_string(),
+                "song_dir": crate::paths::song_dir().display().to_string(),
+                "mcp_port": cfg.mcp_port,
+                "mcp_host": cfg.mcp_host,
+            })
         }
         "metrics_push" => {
             let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("");

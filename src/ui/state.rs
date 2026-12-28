@@ -79,6 +79,16 @@ impl kwp {
             }
             Action::KeyDown(vk) => self.probe_key_down(vk),
             Action::KeyUp(vk) => self.probe_key_up(vk),
+            Action::MidiControl { cc, val } => {
+                self.send(SynthMsg::ControlChange {
+                    cc: cc & 0x7f,
+                    val: val & 0x7f,
+                });
+            }
+            Action::MidiPitchBend { value } => {
+                let semis = ((value.min(16383) as f32 - 8192.0) / 8191.0) * 2.0;
+                self.send(SynthMsg::PitchBend(semis));
+            }
             Action::SongOpen { path, autoplay } => {
                 let path = std::path::PathBuf::from(&path);
                 if let Some(parent) = path.parent() {
@@ -122,7 +132,8 @@ impl kwp {
             | Action::ThemeToggle
             | Action::MidiRefresh
             | Action::SettingsApply { .. }
-            | Action::KeyboardApply { .. } => {}
+            | Action::KeyboardApply { .. }
+            | Action::RuntimeApply { .. } => {}
         }
     }
 

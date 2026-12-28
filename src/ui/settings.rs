@@ -8,12 +8,16 @@ mod io;
 #[cfg(feature = "mcp")]
 mod keyboard_mcp;
 mod mcp;
+#[cfg(feature = "mcp")]
+mod runtime_mcp;
 mod sound;
 
 use super::*;
 pub(crate) use interface::{gpu_adapters, gpu_probe_active};
 #[cfg(feature = "mcp")]
 pub(crate) use keyboard_mcp::keyboard_snapshot;
+#[cfg(feature = "mcp")]
+pub(crate) use runtime_mcp::runtime_snapshot;
 
 const SETTINGS_W: f32 = 540.0;
 const SETTINGS_H: f32 = 620.0;

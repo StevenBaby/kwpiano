@@ -67,6 +67,9 @@ pub enum Action {
     MidiRefresh,
     SettingsApply { patch: String },
     KeyboardApply { patch: String },
+    RuntimeApply { patch: String },
+    MidiControl { cc: u8, val: u8 },
+    MidiPitchBend { value: u16 },
 }
 
 #[derive(Clone, Copy, Debug)]

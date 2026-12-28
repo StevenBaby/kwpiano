@@ -123,7 +123,7 @@ impl kwp {
         }
     }
 
-    fn persist_prelude(&mut self) {
+    pub(super) fn persist_prelude(&mut self) {
         let mut map = std::collections::BTreeMap::new();
         for p in Preset::ALL {
             let patch = self.prelude_patches[p.index()];

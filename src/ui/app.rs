@@ -50,11 +50,18 @@ impl eframe::App for kwp {
                     self.midi.rescan_async(None);
                     crate::log::log("MIDI: manual rescan requested (MCP)");
                 }
+                #[cfg(feature = "mcp")]
+                crate::probe::Action::RuntimeApply { patch } => {
+                    self.apply_probe_runtime_json(ctx, &patch);
+                }
                 other => self.handle_probe_input(other),
             }
         }
         #[cfg(feature = "mcp")]
-        self.publish_keyboard_snapshot();
+        {
+            self.publish_keyboard_snapshot();
+            self.publish_runtime_snapshot();
+        }
         if tray::take_show_request() {
             let was_hidden = self.hidden_to_tray;
             self.hidden_to_tray = false;

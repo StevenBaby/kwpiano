@@ -555,6 +555,15 @@ impl kwp {
         if let Some(dir) = s("last_song_dir") {
             crate::config::update(|c| c.last_song_dir = Some(dir));
         }
+        if let Some(host) = s("mcp_host") {
+            crate::config::update(|c| c.mcp_host = Some(host.clone()));
+            crate::log::log(format!("mcp: host = {host} (MCP, restart to apply)"));
+        }
+        if let Some(port) = n("mcp_port") {
+            let port = port.round().clamp(0.0, 65535.0) as u16;
+            crate::config::update(|c| c.mcp_port = Some(port));
+            crate::log::log(format!("mcp: port = {port} (MCP, restart to apply)"));
+        }
 
         if let Some(api) = s("audio_api") {
             match api.to_ascii_uppercase().as_str() {

@@ -14,6 +14,18 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+/// Monotonic revision for FPM metadata changes (used to refresh open editors).
+static META_REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Current metadata revision; changes whenever loaded FPM metadata is edited/saved.
+pub fn meta_revision() -> u64 {
+    META_REVISION.load(Ordering::Relaxed)
+}
+
+fn bump_meta_revision() {
+    META_REVISION.fetch_add(1, Ordering::Relaxed);
+}
+
 /// Playback progress shown in the dedicated progress card.
 #[derive(Clone, Debug)]
 pub struct SongProgress {
@@ -166,6 +178,7 @@ pub fn update_song_meta(meta: SongMeta) -> Result<(), String> {
     st.meta = meta;
     st.meta_dirty = true;
     drop(st);
+    bump_meta_revision();
     crate::log::log("song: fpm metadata edited in memory (not saved yet)");
     Ok(())
 }
@@ -203,6 +216,7 @@ pub fn save_song_meta_as(path: &Path) -> Result<(), String> {
         }
         st.meta_dirty = false;
     }
+    bump_meta_revision();
     crate::log::log(format!("song: saved fpm copy to {}", path.display()));
     Ok(())
 }
@@ -240,6 +254,7 @@ pub fn save_song_meta() -> Result<(), String> {
         }
         st.meta_dirty = false;
     }
+    bump_meta_revision();
     crate::log::log(format!("song: saved fpm metadata to {}", path.display()));
     Ok(())
 }

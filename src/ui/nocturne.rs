@@ -175,7 +175,7 @@ impl kwp {
         crate::log::log(format!("Nocturne: saved user engine as {}", path.display()));
     }
 
-    fn remove_nocturne_user(&mut self, name: &str) {
+    pub(super) fn remove_nocturne_user(&mut self, name: &str) {
         if let Err(e) = crate::engine::nocturne::user::remove(name) {
             crate::log::log(format!("Nocturne: remove user engine failed: {e}"));
         }

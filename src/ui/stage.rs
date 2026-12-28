@@ -720,6 +720,7 @@ impl kwp {
                     instrument: pr.meta.instrument.clone(),
                 });
                 self.center_song_meta = true;
+                self.song_meta_rev = crate::song::meta_revision();
                 crate::log::log("song: opened fpm metadata editor");
             }
         }

@@ -263,6 +263,20 @@ impl kwp {
         if self.song_meta_editor.is_none() {
             return;
         }
+        let rev = crate::song::meta_revision();
+        if self.song_meta_rev != rev {
+            if let Some((_, meta)) = crate::song::fpm_meta_state()
+                && let Some(ed) = self.song_meta_editor.as_mut()
+            {
+                if !meta.title.trim().is_empty() {
+                    ed.title = meta.title.clone();
+                }
+                ed.author = meta.author.clone();
+                ed.instrument = meta.instrument.clone();
+                ed.comment = meta.comment.clone();
+            }
+            self.song_meta_rev = rev;
+        }
         crate::probe::window_tick("song-meta");
         const META_W: f32 = 420.0;
         const META_H: f32 = 288.0;

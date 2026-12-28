@@ -1114,7 +1114,7 @@ impl kwp {
         }
     }
 
-    fn cancel_export(&mut self) {
+    pub(super) fn cancel_export(&mut self) {
         if let Some(c) = self.export_cancel.take() {
             c.store(true, std::sync::atomic::Ordering::Relaxed);
         }

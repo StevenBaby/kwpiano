@@ -111,6 +111,54 @@ pub(super) fn fullscreen(window: &str, on: Option<bool>) -> Value {
     json!({"ok": true, "window": window, "fullscreen": target})
 }
 
+pub(super) fn window_set(args: &Value) -> Value {
+    use eframe::egui::{Pos2, Vec2, ViewportCommand};
+    let Some(ctx) = egui_ctx() else {
+        return json!({"error": "egui context not set"});
+    };
+    let window = args
+        .get("window")
+        .and_then(|v| v.as_str())
+        .unwrap_or("main");
+    let Some(id) = viewport_id_for(window) else {
+        return json!({"error": format!("unknown window: {window}")});
+    };
+    if !matches!(window, "main" | "root") && !viewport_is_open(window) {
+        return json!({"error": format!("window not open: {window}")});
+    }
+    let mut applied = Vec::new();
+    if let (Some(x), Some(y)) = (
+        args.get("x").and_then(|v| v.as_f64()),
+        args.get("y").and_then(|v| v.as_f64()),
+    ) {
+        ctx.send_viewport_cmd_to(
+            id,
+            ViewportCommand::OuterPosition(Pos2::new(x as f32, y as f32)),
+        );
+        applied.push("position");
+    }
+    if let (Some(w), Some(h)) = (
+        args.get("width").and_then(|v| v.as_f64()),
+        args.get("height").and_then(|v| v.as_f64()),
+    ) {
+        ctx.send_viewport_cmd_to(
+            id,
+            ViewportCommand::InnerSize(Vec2::new(w as f32, h as f32)),
+        );
+        applied.push("size");
+    }
+    if let Some(m) = args.get("maximized").and_then(|v| v.as_bool()) {
+        ctx.send_viewport_cmd_to(id, ViewportCommand::Maximized(m));
+        applied.push("maximized");
+    }
+    if applied.is_empty() {
+        return json!({"error": "provide x+y, width+height, and/or maximized"});
+    }
+    ctx.request_repaint_of(id);
+    ctx.request_repaint();
+    json!({"ok": true, "window": window, "applied": applied})
+}
+
 pub(super) fn viewport_info() -> Value {
     use eframe::egui::ViewportId;
     let Some(ctx) = egui_ctx() else {

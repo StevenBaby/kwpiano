@@ -1,7 +1,7 @@
 use super::super::*;
 
 impl kwp {
-    fn save_channel_colors(&self) {
+    pub(super) fn save_channel_colors(&self) {
         let entries: Vec<crate::config::ChannelColorEntry> = [-2i8, -1, 0, 1]
             .into_iter()
             .map(|ch| {
