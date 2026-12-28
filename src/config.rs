@@ -165,6 +165,10 @@ pub struct Config {
     #[cfg(feature = "mcp")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_port: Option<u16>,
+    /// Local MCP listen host (default "127.0.0.1"; "0.0.0.0" allows LAN remote debugging).
+    #[cfg(feature = "mcp")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_host: Option<String>,
     /// Last active tab in the VST manager window: "instruments" / "effects" / "settings".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vst_tab: Option<String>,

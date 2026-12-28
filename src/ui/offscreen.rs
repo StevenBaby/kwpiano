@@ -655,7 +655,6 @@ impl kwp {
                             }
                         }
                         content_h = ui.min_rect().bottom() - content_top;
-                        crate::probe::finish_frame(ui.ctx(), s);
                     });
             });
 

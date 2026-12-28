@@ -816,6 +816,7 @@ impl eframe::App for kwp {
                 });
         }
         self.export_dialog_window(&ctx);
+        crate::probe::finish_frame(&ctx, s);
 
         // Repaint policy: keep frames coming while sound/glow/meter animates and
         // let vsync pace them (a fixed 16 ms timer on top of vsync made frames
