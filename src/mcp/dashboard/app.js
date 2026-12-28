@@ -10,6 +10,18 @@ const API_BASE = (() => {
     (location.pathname === '/' || location.pathname === '/index.html');
   return servedByMcp ? '' : 'http://127.0.0.1:47650';
 })();
+const TOKEN = (() => {
+  try {
+    if (window.KWPIANO_TOKEN) return String(window.KWPIANO_TOKEN);
+    const t = new URLSearchParams(location.search).get('token');
+    if (t) {
+      try { sessionStorage.setItem('kwpiano_token', t); } catch {}
+      return t;
+    }
+    try { return sessionStorage.getItem('kwpiano_token') || ''; } catch { return ''; }
+  } catch { return ''; }
+})();
+const authHeaders = () => (TOKEN ? {'X-KWPIANO-Token': TOKEN} : {});
 const $ = s => document.querySelector(s);
 const fmt = n => (typeof n === 'number' && isFinite(n)) ? (Math.round(n * 100) / 100).toLocaleString() : String(n ?? '—');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -24,7 +36,7 @@ const I18N = {
     settings:'设置', terminal:'终端', vstPlugins:'VST 插件', prelude:'Prelude', nocturne:'Nocturne',
     open:'打开', close:'关闭', runViewportCmd:'执行 viewport_cmd',
     restartApp:'重启应用', quitApp:'退出应用',
-    noAuthNote:'MCP 无鉴权，仅用于本机/可信网络调试',
+    noAuthNote:'Dashboard / API 需要访问令牌；请从 kwpiano 设置打开或复制带令牌的链接',
     uiMetrics:'UI 指标', statWindow:'窗口逻辑尺寸',
     windowState:'窗口状态', logs:'日志', mainLog:'主日志', mcpLog:'MCP 日志', lines:'行数',
     configPreview:'config.json 预览', refreshConfig:'刷新配置',
@@ -54,7 +66,7 @@ const I18N = {
     settings:'Settings', terminal:'Terminal', vstPlugins:'VST Plugins', prelude:'Prelude', nocturne:'Nocturne',
     open:'Open', close:'Close', runViewportCmd:'Run viewport_cmd',
     restartApp:'Restart app', quitApp:'Quit app',
-    noAuthNote:'MCP has no authentication — use only on trusted local networks',
+    noAuthNote:'Dashboard / API require an access token — open or copy the tokenized link from kwpiano Settings',
     uiMetrics:'UI metrics', statWindow:'window logical',
     windowState:'Window state', logs:'Logs', mainLog:'Main log', mcpLog:'MCP log', lines:'Lines',
     configPreview:'config.json preview', refreshConfig:'Refresh config',
@@ -182,13 +194,13 @@ function toast(msg, bad) {
   toastTimer = setTimeout(() => { el.textContent = ''; }, 4000);
 }
 async function api(path) {
-  const r = await fetch(API_BASE + path + (path.includes('?') ? '&' : '?') + 't=' + Date.now(), {cache: 'no-store'});
+  const r = await fetch(API_BASE + path + (path.includes('?') ? '&' : '?') + 't=' + Date.now(), {cache: 'no-store', headers: authHeaders()});
   if (!r.ok) throw new Error(r.status + ' ' + await r.text());
   return await r.json();
 }
 async function tool(name, args = {}) {
   const r = await fetch(API_BASE + '/mcp', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
+    method: 'POST', headers: {'Content-Type': 'application/json', ...authHeaders()},
     body: JSON.stringify({jsonrpc: '2.0', id: Date.now(), method: 'tools/call', params: {name, arguments: args}})
   });
   const j = await r.json();

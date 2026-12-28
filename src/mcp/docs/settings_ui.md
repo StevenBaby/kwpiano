@@ -6,6 +6,7 @@
 - `language_set {language}` / `language_status`；`theme_set {theme}` / `theme_toggle` / `theme_status`。
 - `config_get` / `config_set {key, value}`：顶层 config.json 字段读写。
 - `channels_get` / `channels_set`：-2/-1/0/1 四个显示槽位的颜色（RGB/#hex）。
+- MCP 访问令牌：设置 → 高级 → MCP 中可查看/修改 token 并「重新生成」；对应 config 字段 `mcp_token`，保存后立即生效，旧 Dashboard/API/MCP 链接会失效。也可用环境变量 `KWPIANO_MCP_TOKEN` 指定初始令牌。
 
 窗口与调试：
 - `ui_open {window}` / `ui_close {window}`（settings/log/vst/prelude/nocturne 等）；`settings_tab {tab}`（audio/midi/sound/engine/file/channels/interface/advanced/about 等）。

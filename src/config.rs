@@ -169,6 +169,11 @@ pub struct Config {
     #[cfg(feature = "mcp")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_host: Option<String>,
+    /// Token required by the MCP dashboard and HTTP /api/* endpoints. Generated
+    /// automatically and persisted on first MCP start.
+    #[cfg(feature = "mcp")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_token: Option<String>,
     /// Last active tab in the VST manager window: "instruments" / "effects" / "settings".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vst_tab: Option<String>,

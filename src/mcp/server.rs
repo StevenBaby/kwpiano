@@ -2,10 +2,32 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use super::log::mcp_log;
+
+fn dashboard_html_with_token(html: &str, token: &str) -> String {
+    let token_q = format!("?token={token}");
+    let html = html
+        .replace(
+            "href=\"style.css\"",
+            &format!("href=\"style.css{token_q}\""),
+        )
+        .replace("src=\"app.js\"", &format!("src=\"app.js{token_q}\""));
+    let js = format!(
+        "<script>window.KWPIANO_TOKEN = {};</script>\n",
+        json!(token)
+    );
+    html.replace(
+        "<script src=\"app.js?token=",
+        &format!("{js}<script src=\"app.js?token="),
+    )
+}
 
 fn http_response(
     w: &mut impl Write,
@@ -17,13 +39,15 @@ fn http_response(
         200 => "OK",
         204 => "No Content",
         400 => "Bad Request",
+        401 => "Unauthorized",
         404 => "Not Found",
+        403 => "Forbidden",
         405 => "Method Not Allowed",
         _ => "Error",
     };
     write!(
         w,
-        "HTTP/1.1 {code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, X-KWPIANO-Token, Authorization\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
 }
@@ -54,6 +78,8 @@ fn serve_conn(stream: std::net::TcpStream) {
     let path = parts.next().unwrap_or("");
     let (route, query) = path.split_once('?').unwrap_or((path, ""));
     let mut content_len = 0usize;
+    let mut authorization = String::new();
+    let mut x_token = String::new();
     loop {
         let mut h = String::new();
         match reader.read_line(&mut h) {
@@ -62,9 +88,15 @@ fn serve_conn(stream: std::net::TcpStream) {
                 if h.trim().is_empty() {
                     break;
                 }
-                let lower = h.to_ascii_lowercase();
-                if let Some(v) = lower.strip_prefix("content-length:") {
-                    content_len = v.trim().parse().unwrap_or(0);
+                let Some((name, value)) = h.split_once(':') else {
+                    continue;
+                };
+                let value = value.trim();
+                match name.trim().to_ascii_lowercase().as_str() {
+                    "content-length" => content_len = value.parse().unwrap_or(0),
+                    "authorization" => authorization = value.to_string(),
+                    "x-kwpiano-token" => x_token = value.to_string(),
+                    _ => {}
                 }
             }
             Err(_) => return,
@@ -72,6 +104,25 @@ fn serve_conn(stream: std::net::TcpStream) {
     }
     if method == "OPTIONS" {
         let _ = http_response(&mut out, 204, "text/plain", "");
+        return;
+    }
+    let expected_token = super::api::token_from_config();
+    let get_is_dashboard = route == "/" || route == "/index.html";
+    let query_token = query_param(query, "token");
+    let bearer = authorization
+        .strip_prefix("Bearer ")
+        .or_else(|| authorization.strip_prefix("bearer "))
+        .map(str::trim);
+    let supplied = query_token
+        .filter(|t| !t.is_empty())
+        .or((!x_token.is_empty()).then_some(x_token.as_str()))
+        .or(bearer.filter(|t| !t.is_empty()));
+    if supplied != Some(expected_token.as_str()) {
+        let _ = http_line(
+            &mut out,
+            403,
+            r#"{"error":"forbidden: missing or invalid token"}"#,
+        );
         return;
     }
     if method == "GET" {
@@ -159,6 +210,11 @@ fn serve_conn(stream: std::net::TcpStream) {
                 "application/json",
                 r#"{"error":"not found"}"#.to_string(),
             ),
+        };
+        let body = if get_is_dashboard && code == 200 {
+            dashboard_html_with_token(&body, &expected_token)
+        } else {
+            body
         };
         let _ = http_response(&mut out, code, ctype, &body);
         return;
@@ -249,27 +305,49 @@ pub(super) fn restart_self() -> Result<u32, String> {
     Ok(pid)
 }
 
-/// Start the MCP HTTP server on a background thread (no-op if disabled).
-pub(super) fn spawn_server() {
-    let port = super::api::port_from_config();
-    if port == 0 {
-        return;
+struct ServerHandle {
+    stop: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
+}
+
+static SERVER: Mutex<Option<ServerHandle>> = Mutex::new(None);
+
+fn stop_locked(slot: &mut Option<ServerHandle>) {
+    if let Some(mut handle) = slot.take() {
+        handle.stop.store(true, Ordering::Relaxed);
+        if let Some(join) = handle.join.take() {
+            let _ = join.join();
+        }
+        crate::log::log("mcp: server stopped");
     }
-    let host = super::api::host_from_config();
-    let addr = if host.contains(':') && !host.starts_with('[') {
+}
+
+fn bind_addr(host: &str, port: u16) -> String {
+    let host = host.trim();
+    let host = if host.is_empty() { "127.0.0.1" } else { host };
+    if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}")
     } else {
         format!("{host}:{port}")
-    };
-    std::thread::Builder::new()
+    }
+}
+
+fn spawn_server_thread(host: &str, port: u16) -> Option<ServerHandle> {
+    if port == 0 {
+        return None;
+    }
+    let addr = bind_addr(host, port);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_thread = stop.clone();
+    let join = thread::Builder::new()
         .name("kwpiano-mcp".to_string())
         .spawn(move || {
-            // On `app_restart` the new process may reach this before the old
-            // one has exited and released the port: retry for a couple of
-            // seconds — on this thread, never blocking startup.
             let mut listener = None;
             let mut last_err = String::new();
             for _ in 0..25 {
+                if stop_thread.load(Ordering::Relaxed) {
+                    return;
+                }
                 match TcpListener::bind(&addr) {
                     Ok(l) => {
                         listener = Some(l);
@@ -277,7 +355,7 @@ pub(super) fn spawn_server() {
                     }
                     Err(e) => {
                         last_err = e.to_string();
-                        std::thread::sleep(std::time::Duration::from_millis(200));
+                        thread::sleep(Duration::from_millis(200));
                     }
                 }
             }
@@ -285,13 +363,87 @@ pub(super) fn spawn_server() {
                 crate::log::log(format!("mcp: cannot bind {addr}: {last_err}"));
                 return;
             };
+            let _ = listener.set_nonblocking(true);
             crate::log::log(format!("mcp: server on http://{addr}/mcp"));
             mcp_log(format!("server listening on http://{addr}/mcp"));
-            for stream in listener.incoming() {
-                if let Ok(s) = stream {
-                    std::thread::spawn(move || serve_conn(s));
+            while !stop_thread.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        // Windows can inherit the listener's non-blocking mode on
+                        // accepted sockets; force blocking for the connection thread.
+                        let _ = stream.set_nonblocking(false);
+                        thread::spawn(move || serve_conn(stream));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(15));
+                    }
+                    Err(_) => {
+                        thread::sleep(Duration::from_millis(15));
+                    }
                 }
             }
+            drop(listener);
         })
-        .ok();
+        .ok()?;
+    Some(ServerHandle {
+        stop,
+        join: Some(join),
+    })
+}
+
+/// Start, stop or rebind the MCP HTTP server. Host/port edits take effect when
+/// this is called; disabling closes the listening socket immediately.
+pub(super) fn reconfigure(enabled: bool, host: &str, port: u16) {
+    let mut slot = SERVER.lock().unwrap_or_else(|e| e.into_inner());
+    stop_locked(&mut slot);
+    if enabled && port != 0 {
+        let _ = super::api::token_from_config();
+        if let Some(handle) = spawn_server_thread(host, port) {
+            *slot = Some(handle);
+            crate::log::log(format!("mcp: enabled on {}", bind_addr(host, port)));
+        }
+    } else if !enabled {
+        crate::log::log("mcp: disabled");
+    }
+}
+
+/// Start the MCP HTTP server from persisted config (no-op if disabled).
+pub(super) fn spawn_server() {
+    let port = super::api::port_from_config();
+    if port == 0 {
+        return;
+    }
+    let host = super::api::host_from_config();
+    reconfigure(true, &host, port);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpStream;
+
+    #[test]
+    fn reconfigure_starts_and_stops_listener() {
+        let port = 47913u16;
+        reconfigure(true, "127.0.0.1", port);
+        let mut ok = false;
+        for _ in 0..50 {
+            if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                ok = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ok, "MCP server should accept connections after enabling");
+        reconfigure(false, "127.0.0.1", port);
+        let mut closed = false;
+        for _ in 0..50 {
+            if TcpStream::connect(("127.0.0.1", port)).is_err() {
+                closed = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(closed, "MCP server should stop listening after disabling");
+    }
 }

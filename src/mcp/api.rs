@@ -28,6 +28,99 @@ pub(super) fn port_from_config() -> u16 {
     }
     crate::config::load().mcp_port.unwrap_or(47650)
 }
+
+fn generate_token() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static COUNTER: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let local = 0u8;
+    let addr = std::ptr::addr_of!(local) as u64;
+    let mut state = now
+        ^ ((std::process::id() as u64) << 32)
+        ^ addr.rotate_left(17)
+        ^ COUNTER.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed);
+    let mut out = String::with_capacity(32);
+    for _ in 0..2 {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        let v = state.wrapping_mul(0x2545_F491_4F6C_DD1D);
+        out.push_str(&format!("{v:016x}"));
+    }
+    out
+}
+
+/// Token for dashboard / `/api/*` access: env `KWPIANO_MCP_TOKEN` > config;
+/// generated and persisted in `config.json` when missing.
+static MCP_TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(super) fn token_from_config() -> String {
+    let mut guard = MCP_TOKEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(token) = guard.as_ref() {
+        return token.clone();
+    }
+    let initial = if let Ok(v) = std::env::var("KWPIANO_MCP_TOKEN") {
+        let v = v.trim().to_string();
+        if v.is_empty() { None } else { Some(v) }
+    } else {
+        None
+    }
+    .or_else(|| {
+        crate::config::load()
+            .mcp_token
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+    })
+    .unwrap_or_else(|| {
+        let token = generate_token();
+        crate::config::update(|c| c.mcp_token = Some(token.clone()));
+        token
+    });
+    *guard = Some(initial.clone());
+    initial
+}
+
+pub(super) fn validate_token(raw: &str) -> Result<String, String> {
+    let token = raw.trim();
+    if !(4..=128).contains(&token.len()) {
+        return Err("token must be 4-128 characters".to_string());
+    }
+    if !token
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | '-'))
+    {
+        return Err("token may only contain A-Z a-z 0-9 . _ ~ -".to_string());
+    }
+    Ok(token.to_string())
+}
+
+/// Update the dashboard/API/MCP access token at runtime and persist it.
+pub(super) fn set_token(raw: &str) -> Result<String, String> {
+    let token = validate_token(raw)?;
+    {
+        let mut guard = MCP_TOKEN.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(token.clone());
+    }
+    crate::config::update(|c| c.mcp_token = Some(token.clone()));
+    crate::log::log("mcp: access token updated");
+    Ok(token)
+}
+
+/// Generate a fresh random token, apply it immediately and persist it.
+pub(super) fn regenerate_token() -> String {
+    let token = generate_token();
+    {
+        let mut guard = MCP_TOKEN.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(token.clone());
+    }
+    crate::config::update(|c| c.mcp_token = Some(token.clone()));
+    crate::log::log("mcp: access token regenerated");
+    token
+}
 pub(super) fn api_log_json(query: &str) -> Value {
     let n = query_param(query, "lines")
         .and_then(|v| v.parse::<usize>().ok())
@@ -85,4 +178,18 @@ pub(super) fn set_json_field(key: &str, value: Value) -> bool {
         }
     });
     ok
+}
+
+#[cfg(test)]
+mod token_tests {
+    use super::*;
+
+    #[test]
+    fn token_validation_rules() {
+        assert_eq!(validate_token(" abcd_12-Z.~ ").unwrap(), "abcd_12-Z.~");
+        assert!(validate_token("abc").is_err());
+        assert!(validate_token("bad token").is_err());
+        assert!(validate_token("bad&token").is_err());
+        assert!(validate_token(&generate_token()).is_ok());
+    }
 }

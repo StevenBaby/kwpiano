@@ -114,9 +114,22 @@ fn docs_base_url() -> String {
 
 /// JSON index intended to be the single link in a user prompt; an agent reads
 /// it to discover the endpoint, guide, sections and how to fetch them.
+fn docs_token() -> String {
+    super::api::token_from_config()
+}
+
+fn with_token(url: &str, token: &str) -> String {
+    if url.contains('?') {
+        format!("{url}&token={token}")
+    } else {
+        format!("{url}?token={token}")
+    }
+}
+
 pub(super) fn index_json() -> Value {
     let base = docs_base_url();
-    let endpoint = format!("{base}/mcp");
+    let token = docs_token();
+    let endpoint = with_token(&format!("{base}/mcp"), &token);
     let sections: Vec<Value> = SECTIONS
         .iter()
         .map(|(key, body)| {
@@ -124,7 +137,7 @@ pub(super) fn index_json() -> Value {
                 "key": key,
                 "title": section_title(body),
                 "resource": section_resource_uri(key),
-                "url": format!("{base}/api/docs/section/{key}"),
+                "url": with_token(&format!("{base}/api/docs/section/{key}"), &token),
                 "docs_get": {"section": key},
             })
         })
@@ -135,13 +148,20 @@ pub(super) fn index_json() -> Value {
         "endpoint": endpoint,
         "transport": "MCP JSON-RPC 2.0 over HTTP",
         "protocol_methods": ["initialize", "tools/list", "tools/call", "resources/list", "resources/read", "ping"],
-        "info_url": format!("{base}/api/info"),
+        "auth": {
+            "token": token,
+            "query_param": "token",
+            "header": "X-KWPIANO-Token",
+            "authorization": "Bearer <token>",
+            "note": "All HTTP routes (dashboard, /api/* and /mcp) require this token and return 403 without it. URLs in this index already include ?token=; you may also send X-KWPIANO-Token or Authorization: Bearer. Cookies are not accepted; open the tokenized Dashboard link."
+        },
+        "info_url": with_token(&format!("{base}/api/info"), &token),
         "docs": {
             "index_resource": INDEX_URI,
-            "index_url": format!("{base}/api/docs/index"),
+            "index_url": with_token(&format!("{base}/api/docs/index"), &token),
             "guide_resource": GUIDE_URI,
-            "guide_url": format!("{base}/api/docs"),
-            "section_url_template": format!("{base}/api/docs/section/{{key}}"),
+            "guide_url": with_token(&format!("{base}/api/docs"), &token),
+            "section_url_template": with_token(&format!("{base}/api/docs/section/{{key}}"), &token),
             "read_resource": "resources/read {\"uri\": \"<resource>\"}",
             "docs_tool": "docs_get {\"section\": \"<key>\"} (omit section for full guide)",
             "unlisted_section": "kwpiano://docs/section/<key>"
@@ -153,7 +173,7 @@ pub(super) fn index_json() -> Value {
             "Verify state changes with read tools such as song_status, keyboard_get, settings_get, ui_metrics, log_tail."
         ],
         "sections": sections,
-        "dashboard_url": format!("{base}/"),
+        "dashboard_url": with_token(&format!("{base}/"), &token),
         "tool_schema_hint": "tools/list"
     })
 }

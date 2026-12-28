@@ -13,11 +13,11 @@ mod imp {
     use winapi::um::processthreadsapi::{GetCurrentProcessId, OpenProcess};
     use winapi::um::synchapi::CreateMutexW;
     use winapi::um::winbase::QueryFullProcessImageNameW;
+    use winapi::um::winnt::PROCESS_QUERY_LIMITED_INFORMATION;
     use winapi::um::winuser::{
         EnumWindows, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
         GetWindowThreadProcessId, PostMessageW, WS_CAPTION,
     };
-    use winapi::um::winnt::PROCESS_QUERY_LIMITED_INFORMATION;
 
     const ERROR_ALREADY_EXISTS: u32 = 183;
     const GWL_STYLE: i32 = -16;
