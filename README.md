@@ -14,14 +14,14 @@ kwpiano is a Windows piano performance and practice tool: open it and play. It s
   - **Nocturne**: physically modelled grand piano with factory sounds Concert Grand, Studio Grand and Warm Grand, plus 11 tone macros (brightness, touch, sustain, resonance, lid, space, etc.).
   - **Prelude**: lightweight synth engine with grand piano, upright piano, electric piano, marimba, music box, organ, strings, pad, lead and more.
 - **User engine models**: in the Prelude / Nocturne engine windows you can save tuned sounds as custom engines, and load, save, save as or clear them.
-- **VST instrument support**: VST3, 64-bit VST2 and 32-bit VST2 instruments, with a built-in plugin manager, plugin editors, and automatic plugin state saving/restoring.
+- **VST instrument support**: VST3, 64-bit VST2 and 32-bit VST2 instruments, with a built-in plugin manager, plugin editors, and automatic plugin state saving/restoring. The manager has Favorites and Recent tabs: favorites can store independent named states (rename, duplicate, drag to reorder, remove single/all), recent entries are tracked per plugin + state, and fresh loads from the main plugin list never overwrite saved states. Plugin groups are collapsed by default and the active tab / grouping tab is remembered; the Sound menu also provides Favorites and Recent submenus, showing renamed states as `Plugin (State)`.
 - **System sound source**: Microsoft GS Wavetable Synth.
-- **Flexible key mapping**: 104-key and 61-key computer-keyboard layouts with left/right hand zones; import kwpiano `.map` mappings (FreePiano-compatible format) and visually edit key bindings, channels, velocity, octave, key signature and special functions.
+- **Flexible key mapping**: 104-key and 61-key computer-keyboard layouts with left/right hand zones; import kwpiano `.map` mappings (FreePiano-compatible format) and visually edit key bindings, channels, velocity, octave, key signature and special functions. The Key selector provides 15 keys in circle-of-fifths order (C G D A E B F# C# Cb Gb Db Ab Eb Bb F), and note/chord names are spelled according to the selected key signature.
 - **Song playback and recording**: play FreePiano `.fpm` and Standard MIDI `.mid` / `.midi` files; record and save as `.fpm`; includes progress bar, pause/resume, seek, loop playback, 0.5×–2× playback speed, recent files and close file.
 - **Song export without ffmpeg**: export MIDI / MP3 / WAV / MP4 from the File menu. Built-in LAME (MP3) and OpenH264 + FDK-AAC + MP4 muxer (MP4) encoders work out of the box; optional FFmpeg mode adds NVENC / QSV / AMF hardware encoding when ffmpeg is installed.
 - **Offline video and VST rendering**: MP4 export renders the full UI frame by frame on the GPU at 12–60 fps (including 23.976) up to 4K, with optional audio track, sample rate, bitrate and playback speed; current VST instruments (VST3 / VST2 64-bit / 32-bit VST2) are rendered offline with their loaded state.
 - **Render GPU control**: choose Auto or a specific detected GPU for the main window, and pick a separate GPU for MP4 export without restarting the app.
-- **Friendly interface**: dark/light themes, fullscreen button, Chinese/English switching, adjustable graphics quality, active-note fade time, Sustain button blink hint, window-state memory, no-flash maximized startup, and minimize to tray.
+- **Friendly interface**: dark/light themes, fullscreen button, Chinese/English switching, adjustable graphics quality, active-note fade time, Sustain button blink hint, window-state memory, no-flash maximized startup, and minimize to tray. Single-instance by default: launching again activates the running window; multiple instances can be allowed in Settings.
 - **Low-latency audio**: WASAPI shared mode, WASAPI exclusive mode and ASIO output.
 - **Portable**: settings, keymaps, user engines, song folder and logs live next to the executable by default; when the program folder is not writable, `%APPDATA%\kwpiano` is used automatically.
 
@@ -49,10 +49,10 @@ These bindings can be changed in the right-click Keyboard map menu: switch bundl
 ## Interface and Playing
 
 - **Top status bar**: shows the current sound source, MIDI input, volume, theme switch and fullscreen button.
-- **Performance card**: shows the last note, held notes and chord, L/R level meters, voice count and sustain state.
+- **Performance card**: shows the last note, held notes and chord (note and chord spelling follows the selected key signature), L/R level meters, voice count, sustain state, and the active reference pitch / temperament.
 - **Computer keyboard layout**: 104-key full size or 61-key compact layout; keycaps show note names or numbered solfège; only actually pressed keys light up.
 - **88-key piano**: 2D flat and 3D top-down views; keys light up by pitch, and notes held by sustain fade out smoothly after release.
-- **Bottom status bar**: quickly switch solfège mode, key signature, left/right velocity, left/right octave and Sustain latch.
+- **Bottom status bar**: quickly switch solfège mode, key signature (circle-of-fifths order), left/right velocity, left/right octave and Sustain latch.
 
 ## Sounds and Engines
 
@@ -62,7 +62,8 @@ These bindings can be changed in the right-click Keyboard map menu: switch bundl
   - **Prelude Engine Settings**
   - **Nocturne Engine Settings**
 - The Prelude / Nocturne windows support loading, saving, saving as and clearing user engine models; user models are stored in the program folder's `engine` directory.
-- The VST plugin manager scans standard VST3/VST2 folders, supports custom scan folders, search and collapsible grouping, and can open plugin editors.
+- The VST plugin manager scans standard VST3/VST2 folders, supports custom scan folders, search and collapsible grouping, and can open plugin editors. Use Favorites to keep multiple named states per instrument (rename, duplicate, drag to reorder, remove single/all) and Recent to return to previously loaded plugin + state combinations; loading from the regular plugin list always starts with a fresh state and does not overwrite saved states. The manager remembers its active top tab and grouping tab.
+- Settings → Engine sets the reference pitch (A4) and temperament for the built-in Prelude and Nocturne engines. VST plugins and the system GS source keep their own fixed tuning; for those sources the performance card shows the default A4 = 440 Hz / equal temperament instead of the built-in engine settings.
 
 ## Song Playback and Recording
 
