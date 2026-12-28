@@ -133,11 +133,74 @@ impl UiLang {
     }
 }
 
-/// The 12 key signatures in FreePiano order (KeySignature 0..=11, semitone offsets).
-pub(super) const KEY_NAMES: [&str; 12] = [
-    "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+/// Key choices by stable code: 0..=11 keep the original FreePiano order/names,
+/// 12 = C#, 13 = Cb, 14 = Gb.
+pub(super) const KEY_NAMES: [&str; 15] = [
+    "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B", "C#", "Cb", "Gb",
 ];
 
+/// Display order in Key selectors (circle of fifths from C):
+/// C G D A E B F# C# Cb Gb Db Ab Eb Bb F.
+pub(super) const KEY_CHOICES: [i32; 15] = [0, 7, 2, 9, 4, 11, 6, 12, 13, 14, 1, 8, 3, 10, 5];
+
 pub(super) fn key_name(idx: i32) -> &'static str {
-    KEY_NAMES[idx.rem_euclid(12) as usize]
+    KEY_NAMES[idx.rem_euclid(15) as usize]
+}
+
+/// Semitone transposition offset for a key code.
+pub(super) const KEY_SEMITONES: [i32; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 11, 6];
+
+pub(super) fn key_semitones(code: i32) -> i32 {
+    KEY_SEMITONES[code.rem_euclid(15) as usize]
+}
+
+/// Key-signature fifths (-7..=+7) for each key code.
+pub(super) const KEY_FIFTHS: [i32; 15] = [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5, 7, -7, -6];
+
+pub(super) fn key_index_to_fifths(code: i32) -> i32 {
+    KEY_FIFTHS[code.rem_euclid(15) as usize]
+}
+
+/// Map a MIDI key signature name (e.g. "C# major", "Ab minor") to one of the
+/// 15 selectable key codes (14 original + C#/Cb/Gb).
+pub(super) fn midi_key_code(tonic: &str, minor: bool) -> Option<i32> {
+    const MAJOR: [(&str, i32); 15] = [
+        ("Cb", 13),
+        ("Gb", 6),
+        ("Db", 1),
+        ("Ab", 8),
+        ("Eb", 3),
+        ("Bb", 10),
+        ("F", 5),
+        ("C", 0),
+        ("G", 7),
+        ("D", 2),
+        ("A", 9),
+        ("E", 4),
+        ("B", 11),
+        ("F#", 6),
+        ("C#", 12),
+    ];
+    const MINOR: [(&str, i32); 15] = [
+        ("Ab", 13),
+        ("Eb", 6),
+        ("Bb", 1),
+        ("F", 8),
+        ("C", 3),
+        ("G", 10),
+        ("D", 5),
+        ("A", 0),
+        ("E", 7),
+        ("B", 2),
+        ("F#", 9),
+        ("C#", 4),
+        ("G#", 11),
+        ("D#", 6),
+        ("A#", 12),
+    ];
+    let table = if minor { &MINOR } else { &MAJOR };
+    table
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(tonic))
+        .map(|(_, c)| *c)
 }

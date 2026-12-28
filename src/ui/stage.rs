@@ -1,9 +1,9 @@
 use super::*;
 
 impl kwp {
-    fn display_key_sig(&self) -> i32 {
+    fn display_key_code(&self) -> i32 {
         if let Some(cfg) = crate::song::display_config() {
-            return cfg.key_sig as i32;
+            return (cfg.key_sig as i32).rem_euclid(15);
         }
         // MIDI files carry their key signature in metadata (FF 59); use its
         // tonic so key labels and degree display match the file's key.
@@ -11,21 +11,30 @@ impl kwp {
             && let Some(info) = prog.midi_info.as_ref()
             && let Some(k) = info.key_sig.as_deref()
         {
+            let minor = k.ends_with("minor");
             let tonic = k.split_whitespace().next().unwrap_or("");
-            if let Some(mut pc) = key_pc_from_name(tonic) {
-                // Jianpu uses the relative major for minor keys (A minor → 1=C).
-                if k.ends_with("minor") {
-                    pc = (pc + 3) % 12;
-                }
-                return pc;
+            if let Some(code) = midi_key_code(tonic, minor) {
+                return code;
+            }
+            if let Some(pc) = key_pc_from_name(tonic) {
+                let tonic_pc = if minor { (pc + 3) % 12 } else { pc };
+                return tonic_pc;
             }
         }
         self.kbd.key_sig()
     }
 
+    fn display_key_sig(&self) -> i32 {
+        key_semitones(self.display_key_code())
+    }
+
+    fn display_key_fifths(&self) -> i32 {
+        key_index_to_fifths(self.display_key_code())
+    }
+
     fn active_note_parts(&self, n: u8) -> (String, i32) {
         match self.active_note_style {
-            KeyLabelStyle::Name => (note_name(n), 0),
+            KeyLabelStyle::Name => (note_name_in_key(n, self.display_key_fifths()), 0),
             KeyLabelStyle::Number
             | KeyLabelStyle::FixedNumber
             | KeyLabelStyle::Syllable
@@ -91,7 +100,7 @@ impl kwp {
         p.galley(Pos2::new(lx, top), tune_g, pal.dim);
         if snap.last_seq > 0 {
             let note = snap.last_note;
-            let name = note_name(note);
+            let name = note_name_in_key(note, self.display_key_fifths());
             let font = FontId::new(36.0 * s, egui::FontFamily::Proportional);
             let g = p.layout_no_wrap(name, font, pal.text);
             let gw = g.size().x;
@@ -358,7 +367,8 @@ impl kwp {
         let visible =
             |n: u8| -> bool { snap.is_held(n) || self.heat[n as usize].clamp(0.0, 1.0) > 0.015 };
         let mut current: [Option<(String, u8)>; 4] = [None, None, None, None];
-        let total_chord = chord_symbol_where(visible);
+        let chord_key_sig = self.display_key_fifths();
+        let total_chord = chord_symbol_where(visible, chord_key_sig);
         if total_chord != "—" {
             let bass = (NOTE_MIN..=NOTE_MAX)
                 .find(|&n| visible(n))
@@ -373,7 +383,7 @@ impl kwp {
         .into_iter()
         .enumerate()
         {
-            let cc = chord_symbol_where(|n| visible(n) && note_ch(n) == Some(ch));
+            let cc = chord_symbol_where(|n| visible(n) && note_ch(n) == Some(ch), chord_key_sig);
             if cc != "—" {
                 let bass = (NOTE_MIN..=NOTE_MAX)
                     .find(|&n| visible(n) && note_ch(n) == Some(ch))
@@ -624,7 +634,7 @@ impl kwp {
         p.galley(Pos2::new(title_x, text_top), title_g.clone(), title_col);
         let mut info_x = title_x + title_w;
         if !recording && let Some(pr) = &prog {
-            let eff_key = self.display_key_sig();
+            let eff_key = self.display_key_code();
             let info_font = FontId::proportional(8.0 * s);
             let key_txt = format!("1={}", key_name(eff_key));
             let key_g = p.layout_no_wrap(key_txt, info_font.clone(), pal.dim);

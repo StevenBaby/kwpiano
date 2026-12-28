@@ -502,9 +502,10 @@ impl kwp {
                                 .width(ui.available_width())
                                 .selected_text(format!("{} (1={})", key_name(cur), key_name(cur)))
                                 .show_ui(ui, |ui| {
-                                    for (i, name) in KEY_NAMES.iter().enumerate() {
-                                        if ui.selectable_label(cur == i as i32, *name).clicked() {
-                                            pick_key_sig = Some(i as i32);
+                                    for code in KEY_CHOICES {
+                                        let name = key_name(code);
+                                        if ui.selectable_label(cur == code, name).clicked() {
+                                            pick_key_sig = Some(code);
                                         }
                                     }
                                 });

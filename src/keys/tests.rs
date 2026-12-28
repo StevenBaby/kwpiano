@@ -95,7 +95,7 @@ fn play_state_adjusts_per_hand() {
     assert_eq!(st.key_sig(), 0);
     assert!(st.set_key(5));
     assert_eq!(st.key_sig(), 5);
-    assert!(!st.set_key(17)); // 17 mod 12 == 5 → unchanged
+    assert!(!st.set_key(20)); // 20 mod 15 == 5 → unchanged
     // Footer Sustain latch + mouse pedal flags.
     assert!(!st.sustain_latched());
     assert!(st.set_sustain_latch(true));

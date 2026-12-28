@@ -101,6 +101,7 @@ impl kwp {
         let key_sig = song_cfg
             .map(|c| c.key_sig as i32)
             .unwrap_or_else(|| self.kbd.key_sig());
+        let key_fifths = key_index_to_fifths(key_sig);
         // Prefer the .fpm's embedded keymap while a song is loaded.
         let song_keymap = crate::song::display_keymap();
         let keymap = song_keymap.as_deref().unwrap_or(&self.keymap);
@@ -396,7 +397,7 @@ impl kwp {
                         p.text(
                             Pos2::new(face_r.center().x, face_r.center().y + u * 0.05),
                             Align2::CENTER_CENTER,
-                            note_name(note),
+                            note_name_in_key(note, key_fifths),
                             note_font.clone(),
                             text_col,
                         );

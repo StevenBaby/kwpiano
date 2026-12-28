@@ -41,7 +41,7 @@ pub(super) fn push_keycap(
     let note = match keymap.note_info(def.vk) {
         Some((off, ch)) => {
             let oct = octaves.get(ch as usize).copied().unwrap_or(0);
-            let n = 60 + oct * 12 + off + key_sig;
+            let n = 60 + oct * 12 + off + key_semitones(key_sig);
             if (NOTE_MIN as i32..=NOTE_MAX as i32).contains(&n) {
                 Some(n as u8)
             } else {

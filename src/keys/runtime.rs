@@ -291,7 +291,15 @@ pub(super) fn run(
                     } else {
                         crate::synth::channel_notes::RIGHT_HAND_CHANNEL
                     };
-                    let n = 60 + state.octave(ch) * 12 + off + state.key_sig();
+                    let key_code = state.key_sig();
+                    let key_semi = match key_code.rem_euclid(15) {
+                        12 => 1,  // C#
+                        13 => 11, // Cb
+                        14 => 6,  // Gb
+                        v if v < 12 => v,
+                        _ => 0,
+                    };
+                    let n = 60 + state.octave(ch) * 12 + off + key_semi;
                     if !(NOTE_MIN as i32..=NOTE_MAX as i32).contains(&n) {
                         continue;
                     }

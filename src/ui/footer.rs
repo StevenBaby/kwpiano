@@ -331,14 +331,15 @@ impl kwp {
                         }
                         FooterMenu::Key => {
                             let cur = self.kbd.key_sig();
-                            for (i, name) in KEY_NAMES.iter().enumerate() {
+                            for code in KEY_CHOICES {
+                                let name = key_name(code);
                                 let row = (
                                     egui::Atom::grow(),
                                     egui::RichText::new(format!("1={name}")),
                                     egui::Atom::grow(),
                                 );
-                                if ui.selectable_label(cur == i as i32, row).clicked() {
-                                    if self.kbd.set_key_sig(i as i32) {
+                                if ui.selectable_label(cur == code, row).clicked() {
+                                    if self.kbd.set_key_sig(code) {
                                         self.save_play_state();
                                     }
                                     close = true;

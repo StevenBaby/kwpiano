@@ -2,12 +2,71 @@ use super::*;
 
 // ----- music helpers --------------------------------------------------------
 
-pub(super) fn note_name(n: u8) -> String {
-    const NAMES: [&str; 12] = [
+/// Notes with a sharp key signature use sharp spellings for the black keys
+/// belonging to that key; other chromatic notes fall back to flats, except
+/// F# which always stays F# (same convention as `KEY_NAMES`).
+pub(super) fn accidental_names(key_fifths: i32) -> [&'static str; 12] {
+    const SHARP_BASE: [&str; 12] = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];
-    let octave = n as i32 / 12 - 1;
-    format!("{}{}", NAMES[(n % 12) as usize], octave)
+    // Flat keys spell pitch class 6 as Gb; neutral/unknown uses F# (key
+    // selector convention: flats except F#).
+    const FLAT_BASE: [&str; 12] = [
+        "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B",
+    ];
+    const NEUTRAL_BASE: [&str; 12] = [
+        "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+    ];
+    let f = key_fifths.clamp(-7, 7);
+    let mut out = if f > 0 {
+        SHARP_BASE
+    } else if f < 0 {
+        FLAT_BASE
+    } else {
+        NEUTRAL_BASE
+    };
+    // Extreme sharp keys: F# major has E#, C# major also has B#.
+    if f >= 6 {
+        out[5] = "E#";
+    }
+    if f >= 7 {
+        out[0] = "B#";
+    }
+    // Extreme flat keys: Gb major has Cb, Cb major also has Fb.
+    if f <= -6 {
+        out[11] = "Cb";
+    }
+    if f <= -7 {
+        out[4] = "Fb";
+    }
+    out
+}
+
+#[cfg(test)]
+pub(super) fn note_name(n: u8) -> String {
+    note_name_in_key(n, 0)
+}
+
+pub(super) fn note_name_in_key(n: u8, key_fifths: i32) -> String {
+    let names = accidental_names(key_fifths);
+    let name = names[(n % 12) as usize];
+    let nat_pc: i32 = match name.as_bytes().first().copied().unwrap_or(b'C') {
+        b'C' => 0,
+        b'D' => 2,
+        b'E' => 4,
+        b'F' => 5,
+        b'G' => 7,
+        b'A' => 9,
+        _ => 11,
+    };
+    let acc: i32 = match name.as_bytes().get(1).copied() {
+        Some(b'#') => 1,
+        Some(b'b') => -1,
+        _ => 0,
+    };
+    // Octave follows the written letter (e.g. C4 = B#3, B4 = Cb5).
+    let octave = (n as i32 - nat_pc - acc).div_euclid(12) - 1;
+    format!("{name}{octave}")
 }
 
 /// Current chord symbol from the sounding notes in the status snapshot, e.g.
@@ -15,13 +74,14 @@ pub(super) fn note_name(n: u8) -> String {
 /// (and a bare pitch-class name for a single-note chord).
 #[cfg(test)]
 pub(super) fn chord_symbol(snap: &StatusSnapshot) -> String {
-    chord_symbol_where(|n| snap.is_on(n))
+    chord_symbol_where(|n| snap.is_on(n), 0)
 }
 
 /// Like [`chord_symbol`] but only considers notes selected by `visible`;
 /// the info card passes the same visibility rule as the piano glow / ACTIVE
-/// NOTES chips so the chord clears together with them.
-pub(super) fn chord_symbol_where(visible: impl Fn(u8) -> bool) -> String {
+/// NOTES chips so the chord clears together with them. Chord root/bass names
+/// follow the current key signature spelling.
+pub(super) fn chord_symbol_where(visible: impl Fn(u8) -> bool, key_fifths: i32) -> String {
     let mut notes: Vec<u8> = Vec::new();
     for n in NOTE_MIN..=NOTE_MAX {
         if visible(n) {
@@ -35,8 +95,9 @@ pub(super) fn chord_symbol_where(visible: impl Fn(u8) -> bool) -> String {
     for &n in &notes {
         pcs[(n % 12) as usize] = true;
     }
+    let names = accidental_names(key_fifths);
     let bass = notes[0] % 12;
-    let bass_name = KEY_NAMES[bass as usize];
+    let bass_name = names[bass as usize];
     let distinct = pcs.iter().filter(|&&b| b).count();
     if distinct == 1 {
         // A single pitch is not a chord.
@@ -74,7 +135,7 @@ pub(super) fn chord_symbol_where(visible: impl Fn(u8) -> bool) -> String {
         }
         for (suffix, tpl) in TEMPLATES.iter() {
             if rel.len() == tpl.len() && tpl.iter().all(|i| rel.contains(i)) {
-                let root_name = KEY_NAMES[root as usize];
+                let root_name = names[root as usize];
                 return if root == bass {
                     format!("{root_name}{suffix}")
                 } else {

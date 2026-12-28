@@ -348,12 +348,20 @@ fn jianpu_labels_and_style_keys() {
     assert_eq!(jianpu_label(69, 62), ("5", 4));
     assert_eq!(jianpu_label(74, 62), ("1", 5));
     assert_eq!(jianpu_label(61, 62), ("7", 3));
-    // Key names for the 12 key signatures.
+    // Key names for the 14 key choices (12 original + C# / Cb).
     assert_eq!(key_name(0), "C");
     assert_eq!(key_name(1), "Db");
     assert_eq!(key_name(6), "F#");
     assert_eq!(key_name(11), "B");
-    assert_eq!(key_name(13), "Db");
+    assert_eq!(key_name(12), "C#");
+    assert_eq!(key_name(13), "Cb");
+    assert_eq!(key_name(14), "Gb");
+    assert_eq!(KEY_CHOICES[0], 0); // C
+    assert_eq!(KEY_CHOICES[1], 7); // G
+    assert_eq!(KEY_CHOICES[2], 2); // D
+    assert_eq!(key_name(KEY_CHOICES[7]), "C#");
+    assert_eq!(key_name(KEY_CHOICES[8]), "Cb");
+    assert_eq!(key_name(KEY_CHOICES[9]), "Gb");
     assert_eq!(KeyLabelStyle::default(), KeyLabelStyle::Name);
     assert_eq!(KeyLabelStyle::ALL.len(), 5);
     assert_eq!(KeyLabelStyle::from_key("name"), Some(KeyLabelStyle::Name));
@@ -771,4 +779,33 @@ fn graphics_quality_keys_roundtrip() {
     );
     assert_eq!(GraphicsQuality::Low.frame_interval_ms(), 33);
     assert!(GraphicsQuality::High.frame_interval_ms() < GraphicsQuality::Low.frame_interval_ms());
+}
+
+#[test]
+fn note_names_follow_key_signature() {
+    // Neutral/C: flats except F#.
+    assert_eq!(note_name_in_key(61, 0), "Db4");
+    assert_eq!(note_name_in_key(63, 0), "Eb4");
+    assert_eq!(note_name_in_key(66, 0), "F#4");
+    // Sharp keys use sharp names.
+    assert_eq!(note_name_in_key(61, 2), "C#4"); // D major
+    assert_eq!(note_name_in_key(63, 2), "D#4");
+    assert_eq!(note_name_in_key(68, 3), "G#4"); // A major
+    assert_eq!(note_name_in_key(65, 6), "E#4"); // F# major
+    assert_eq!(note_name_in_key(70, 6), "A#4");
+    // Flat keys use flat names including Gb.
+    assert_eq!(note_name_in_key(61, -5), "Db4"); // Db major
+    assert_eq!(note_name_in_key(66, -5), "Gb4");
+    // Gb major (6 flats) uses flat names including Cb.
+    assert_eq!(note_name_in_key(66, -6), "Gb4");
+    assert_eq!(note_name_in_key(71, -6), "Cb5");
+    assert_eq!(note_name_in_key(65, -6), "F4");
+    // Special C# major (7 sharps) / Cb major (7 flats) spellings.
+    assert_eq!(note_name_in_key(60, 7), "B#3"); // C4 -> B#3 in C# major
+    assert_eq!(note_name_in_key(65, 7), "E#4");
+    assert_eq!(note_name_in_key(71, -7), "Cb5"); // B4 -> Cb5 in Cb major
+    assert_eq!(note_name_in_key(64, -7), "Fb4");
+    // Chords follow the same spelling.
+    assert_eq!(chord_symbol_where(|n| matches!(n, 61 | 64 | 68), 2), "C#m");
+    assert_eq!(chord_symbol_where(|n| matches!(n, 61 | 64 | 68), -5), "Dbm");
 }

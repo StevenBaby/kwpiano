@@ -204,7 +204,7 @@ impl PlayGroupState {
             self.octaves[ch] = self.octaves[ch].clamp(OCTAVE_MIN, OCTAVE_MAX);
             self.velocities[ch] = self.velocities[ch].clamp(0, 127);
         }
-        self.key_sig = self.key_sig.rem_euclid(12);
+        self.key_sig = self.key_sig.rem_euclid(15);
         self
     }
 }
@@ -477,7 +477,7 @@ impl PlayState {
         true
     }
 
-    /// Key signature index 0..=11 (0 = C, 1 = Db, 2 = D … 11 = B).
+    /// Key code 0..=14 (C, Db, D, Eb, E, F, F#, G, Ab, A, Bb, B, C#, Cb, Gb).
     pub fn key_sig(&self) -> i32 {
         self.key_sig[self.group_index()].load(Ordering::Relaxed)
     }
@@ -485,7 +485,14 @@ impl PlayState {
     fn adjust_key(&self, delta: i32) -> bool {
         let slot = &self.key_sig[self.group_index()];
         let cur = slot.load(Ordering::Relaxed);
-        let next = (cur + delta).rem_euclid(12);
+        let cur_semi = match cur.rem_euclid(14) {
+            12 => 1,
+            13 => 11,
+            14 => 6,
+            v if v < 12 => v,
+            _ => 0,
+        };
+        let next = (cur_semi + delta).rem_euclid(12);
         if next == cur {
             return false;
         }
@@ -495,7 +502,7 @@ impl PlayState {
 
     fn set_key(&self, idx: i32) -> bool {
         let slot = &self.key_sig[self.group_index()];
-        let next = idx.rem_euclid(12);
+        let next = idx.rem_euclid(15);
         if next == slot.load(Ordering::Relaxed) {
             return false;
         }

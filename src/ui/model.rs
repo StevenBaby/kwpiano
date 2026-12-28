@@ -426,7 +426,7 @@ impl KeyLabelStyle {
     /// Tonic pitch used by the numbered and solfège modes.
     pub(super) fn label_tonic(self, key_sig: i32) -> i32 {
         match self {
-            KeyLabelStyle::Number | KeyLabelStyle::Syllable => 60 + key_sig,
+            KeyLabelStyle::Number | KeyLabelStyle::Syllable => 60 + key_semitones(key_sig),
             KeyLabelStyle::FixedNumber | KeyLabelStyle::FixedSyllable | KeyLabelStyle::Name => 60,
         }
     }
