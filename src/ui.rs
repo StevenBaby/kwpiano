@@ -5,6 +5,7 @@
 
 mod app;
 mod app_ptr;
+mod drag_drop;
 mod export_ui;
 mod footer;
 mod header;

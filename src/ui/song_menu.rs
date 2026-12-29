@@ -119,6 +119,27 @@ impl kwp {
         }
     }
 
+    /// Open a song path from File → Open or a dropped file. Remembers the
+    /// dialog directory and follows the Auto-play setting.
+    pub(super) fn song_open_path(&mut self, path: &Path) {
+        if crate::song::is_recording() {
+            crate::log::log(format!(
+                "song: ignored open while recording: {}",
+                path.display()
+            ));
+            return;
+        }
+        remember_song_dir(path);
+        if self.auto_play_on_open {
+            self.song_open_play(path);
+        } else {
+            self.apply_song_initial_keyboard(path);
+            if let Err(e) = crate::song::load_playback(path, self.shared.clone()) {
+                crate::log::log(format!("song: load failed: {e}"));
+            }
+        }
+    }
+
     pub(super) fn song_pick_and_play(&mut self) {
         let mut dlg = rfd::FileDialog::new()
             .add_filter("Songs", &["fpm", "mid", "midi"])
@@ -126,15 +147,7 @@ impl kwp {
             .add_filter("MIDI Song", &["mid", "midi"]);
         dlg = dlg.set_directory(song_dialog_dir());
         if let Some(path) = dlg.pick_file() {
-            remember_song_dir(&path);
-            if self.auto_play_on_open {
-                self.song_open_play(&path);
-            } else {
-                self.apply_song_initial_keyboard(&path);
-                if let Err(e) = crate::song::load_playback(&path, self.shared.clone()) {
-                    crate::log::log(format!("song: load failed: {e}"));
-                }
-            }
+            self.song_open_path(&path);
         }
     }
 

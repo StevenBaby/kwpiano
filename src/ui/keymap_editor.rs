@@ -194,17 +194,9 @@ impl kwp {
         crate::log::log("keymap: edit mode OFF");
     }
 
-    fn load_keymap_file(&mut self) {
-        let mut dlg = rfd::FileDialog::new()
-            .add_filter("kwpiano keymap", &["map"])
-            .add_filter("All files", &["*"]);
-        if let Some(dir) = keymap::user_keymap_dir().filter(|d| d.is_dir()) {
-            dlg = dlg.set_directory(dir);
-        }
-        let Some(path) = dlg.pick_file() else {
-            return;
-        };
-        match keymap::KeyMap::load_from_file(&path) {
+    /// Load a `.map` keymap file into the map list and make it active.
+    pub(super) fn load_keymap_path(&mut self, path: &std::path::Path) -> Result<(), String> {
+        match keymap::KeyMap::load_from_file(path) {
             Ok(m) => {
                 let name = m.name.clone();
                 if let Some(pos) = self
@@ -219,9 +211,26 @@ impl kwp {
                 self.exit_keymap_edit();
                 self.apply_keymap(&name);
                 crate::log::log(format!("keymap: loaded '{}' from {}", name, path.display()));
+                Ok(())
             }
-            Err(e) => crate::log::log(format!("keymap: load failed: {e}")),
+            Err(e) => {
+                crate::log::log(format!("keymap: load failed: {e}"));
+                Err(e)
+            }
         }
+    }
+
+    fn load_keymap_file(&mut self) {
+        let mut dlg = rfd::FileDialog::new()
+            .add_filter("kwpiano keymap", &["map"])
+            .add_filter("All files", &["*"]);
+        if let Some(dir) = keymap::user_keymap_dir().filter(|d| d.is_dir()) {
+            dlg = dlg.set_directory(dir);
+        }
+        let Some(path) = dlg.pick_file() else {
+            return;
+        };
+        let _ = self.load_keymap_path(&path);
     }
 
     fn save_keymap(&mut self) {

@@ -181,6 +181,10 @@ impl eframe::App for kwp {
             crate::splash::close();
         }
         let ctx = ui.ctx().clone();
+        if self.offline_video.is_none() {
+            self.handle_dropped_files(&ctx);
+        }
+        self.drop_overlay(&ctx);
         if self.offline_video.is_some() {
             // Offline MP4 export renders frames into an offscreen FBO; show the
             // latest rendered frame as a live preview instead of a blank window.
