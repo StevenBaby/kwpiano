@@ -5,13 +5,12 @@ impl kwp {
         self.keys.iter().copied().find(|k| k.rect.contains(pos))
     }
 
-    pub(super) fn paint_layout(&mut self, ui: &mut egui::Ui, s: f32, card_h: f32) {
+    pub(super) fn paint_layout(&mut self, ui: &mut egui::Ui, s: f32, rect: Rect) {
         let pal = self.pal;
         let accent = pal.accent;
-        let (rect, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), card_h), Sense::hover());
         crate::probe::section("layout_card", rect);
         crate::probe::scalar("layout_card_h", rect.height());
+        crate::probe::scalar("layout_card_w", rect.width());
         let p = ui.painter_at(rect);
         let card_r = cr(12.0 * s);
         p.rect_filled(rect, card_r, pal.panel);

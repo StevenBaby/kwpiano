@@ -120,6 +120,20 @@ pub struct Config {
     /// Show the 88-key piano keyboard card at the bottom (default true).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_piano: Option<bool>,
+    /// Manual main-card sizes in UI base units (multiplied by UI scale).
+    /// Width None = full content width; height None = default/automatic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_card_w: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_card_h: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_card_w: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_card_h: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piano_card_w: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piano_card_h: Option<f32>,
     /// Show the native splash pre-window at startup (default true).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_splash: Option<bool>,

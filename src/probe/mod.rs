@@ -72,6 +72,7 @@ pub enum Action {
     SettingsApply { patch: String },
     KeyboardApply { patch: String },
     RuntimeApply { patch: String },
+    CardSizesApply { patch: String },
     MidiControl { cc: u8, val: u8 },
     MidiPitchBend { value: u16 },
 }

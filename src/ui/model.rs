@@ -70,6 +70,12 @@ pub(super) struct MidiInfoEditor {
     pub ppqn: Option<u16>,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct CardSize {
+    pub w: Option<f32>,
+    pub h: Option<f32>,
+}
+
 /// Active tab in the VST plug-in manager window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(super) enum VstTab {

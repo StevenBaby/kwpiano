@@ -143,7 +143,8 @@ impl kwp {
             | Action::MidiRefresh
             | Action::SettingsApply { .. }
             | Action::KeyboardApply { .. }
-            | Action::RuntimeApply { .. } => {}
+            | Action::RuntimeApply { .. }
+            | Action::CardSizesApply { .. } => {}
         }
     }
 

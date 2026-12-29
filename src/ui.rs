@@ -5,6 +5,7 @@
 
 mod app;
 mod app_ptr;
+mod card_resize;
 mod drag_drop;
 mod export_ui;
 mod footer;
@@ -82,13 +83,22 @@ const BASE_W: f32 = 1240.0;
 #[allow(dead_code)]
 const BASE_H: f32 = 560.0;
 const STAGE_H: f32 = 108.0;
+const STAGE_MIN_H: f32 = 100.0;
+const STAGE_MAX_H: f32 = 420.0;
+const STAGE_MIN_W: f32 = 620.0;
 /// Fixed base height of the 88-key piano card at the bottom.
 const PIANO_H: f32 = 200.0;
+const PIANO_MIN_H: f32 = 120.0;
+const PIANO_MAX_H: f32 = 520.0;
+const PIANO_MIN_W: f32 = 560.0;
 /// Status footer under the keyboards: Key = C 路 Velocity = L / R 路 Octave = L / R.
 const FOOTER_H: f32 = 22.0;
 
 /// Canonical height the FreePiano layout card gets when the window auto-fits.
 const LAYOUT_FIT_H: f32 = 394.0;
+const LAYOUT_MIN_H: f32 = 180.0;
+const LAYOUT_MAX_H: f32 = 900.0;
+const LAYOUT_MIN_W: f32 = 560.0;
 
 /// Background VST plug-in load job (started from the UI thread, polled each
 /// frame so the window and spinner stay responsive while a large plug-in loads).
@@ -180,6 +190,10 @@ pub struct kwp {
     show_layout: bool,
     /// 88-key piano keyboard card at the bottom (on by default).
     show_piano: bool,
+    /// User-resizable main card sizes (base UI units; None = default).
+    stage_card_size: CardSize,
+    layout_card_size: CardSize,
+    piano_card_size: CardSize,
     /// Show the native splash pre-window at startup (next launch).
     show_splash: bool,
     /// Flat 2D or projected 3D top-down piano view.
@@ -867,6 +881,18 @@ impl kwp {
             center_settings: false,
             show_layout: cfg.show_layout.unwrap_or(true),
             show_piano: cfg.show_piano.unwrap_or(true),
+            stage_card_size: CardSize {
+                w: cfg.stage_card_w,
+                h: cfg.stage_card_h,
+            },
+            layout_card_size: CardSize {
+                w: cfg.layout_card_w,
+                h: cfg.layout_card_h,
+            },
+            piano_card_size: CardSize {
+                w: cfg.piano_card_w,
+                h: cfg.piano_card_h,
+            },
             show_splash: cfg.show_splash.unwrap_or(true),
             piano_view: PianoView::from_key(cfg.piano_view.as_deref()),
             piano_3d_keys: Vec::with_capacity(88),

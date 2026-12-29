@@ -12,6 +12,7 @@
 - `ui_open {window}` / `ui_close {window}`（settings/log/vst/prelude/nocturne 等）；`settings_tab {tab}`（audio/midi/sound/engine/file/channels/interface/advanced/about 等）。
 - `viewport_info`、`viewport_cmd {window, cmd}`（maximize/restore/minimize/close/fullscreen/unfullscreen/focus/repaint 等）、`fullscreen {window?, on?}`、`window_set {window?, x, y, width, height, maximized?}`。
 - `ui_metrics`：最近一帧 UI 尺寸、缩放与区域 rect；`metrics_push` 可写入自定义测量值。
+- `cards_get` / `cards_set`：读取或调整主窗口三个卡片（`stage`、`layout`、`piano`）的大小。`cards_set` 接受 `stage_w`、`stage_h`、`layout_w`、`layout_h`、`piano_w`、`piano_h`（UI 基础单位，乘以 UI 缩放；`null` 恢复该维度默认），或 `{"reset": true}`；修改会排入 UI 线程并写入 config。
 - `screenshot {window?, path?}`：抓取应用内窗口 PNG。
 - `runtime_get`、`audio_get`、`audio_control {action:"asio_panel"|"restart"}`、`app_info`、`app_restart`、`app_quit`、`log_tail {lines?}`、`terminal {tab?, clear?}`。
 - 注意：`app_restart`/`app_quit` 会关闭当前进程，非必要不要调用。

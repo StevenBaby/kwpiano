@@ -152,6 +152,28 @@ pub(super) fn tool_defs() -> Value {
             }
         },
         {
+            "name": "cards_get",
+            "description": "Get main-window card size overrides (base UI units, multiplied by UI scale) and current effective card sizes in points: stage, layout, piano.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "cards_set",
+            "description": "Resize main-window cards. Fields: stage_w/stage_h, layout_w/layout_h, piano_w/piano_h (base UI units; null resets that dimension), or reset:true to reset all. Width null = full content width; height null = default/automatic. Queued to the UI thread.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "stage_w": {"type": ["number", "null"]},
+                    "stage_h": {"type": ["number", "null"]},
+                    "layout_w": {"type": ["number", "null"]},
+                    "layout_h": {"type": ["number", "null"]},
+                    "piano_w": {"type": ["number", "null"]},
+                    "piano_h": {"type": ["number", "null"]},
+                    "reset": {"type": "boolean"}
+                }
+            }
+        },
+        {
             "name": "viewport_info",
             "description": "egui viewport info for the app's windows (inner/outer rect, maximized, minimized, fullscreen, focused, title).",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
@@ -1427,6 +1449,47 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
         "ui_close" => {
             let w = args.get("window").and_then(|v| v.as_str()).unwrap_or("");
             super::viewport::push_ui_request(w, false)
+        }
+        "cards_get" => {
+            let cfg = crate::config::load();
+            let metrics = super::metrics::api_metrics_json();
+            let sc = metrics.get("scalars").cloned().unwrap_or(Value::Null);
+            json!({
+                "overrides": {
+                    "stage": {"width": cfg.stage_card_w, "height": cfg.stage_card_h},
+                    "layout": {"width": cfg.layout_card_w, "height": cfg.layout_card_h},
+                    "piano": {"width": cfg.piano_card_w, "height": cfg.piano_card_h},
+                },
+                "current": {
+                    "stage": {"width": sc.get("stage_card_w").cloned().unwrap_or(Value::Null), "height": sc.get("stage_h").cloned().unwrap_or(Value::Null)},
+                    "layout": {"width": sc.get("layout_card_w").cloned().unwrap_or(Value::Null), "height": sc.get("layout_card_h").cloned().unwrap_or(Value::Null)},
+                    "piano": {"width": sc.get("piano_card_w").cloned().unwrap_or(Value::Null), "height": sc.get("piano_card_h").cloned().unwrap_or(Value::Null)},
+                }
+            })
+        }
+        "cards_set" => {
+            let mut patch = serde_json::Map::new();
+            for key in [
+                "stage_w", "stage_h", "layout_w", "layout_h", "piano_w", "piano_h",
+            ] {
+                if let Some(v) = args.get(key) {
+                    if v.is_null() || v.as_f64().is_some() {
+                        patch.insert(key.to_string(), v.clone());
+                    } else {
+                        return json!({"error": format!("{key} must be a number or null")});
+                    }
+                }
+            }
+            if args.get("reset").and_then(|v| v.as_bool()) == Some(true) {
+                patch.insert("reset".to_string(), json!(true));
+            }
+            if patch.is_empty() {
+                return json!({"error": "provide stage_w/stage_h/layout_w/layout_h/piano_w/piano_h or reset"});
+            }
+            super::viewport::push_action(Action::CardSizesApply {
+                patch: Value::Object(patch).to_string(),
+            });
+            json!({"ok": true, "queued": true})
         }
         "viewport_info" => super::viewport::viewport_info(),
         "viewport_cmd" => {

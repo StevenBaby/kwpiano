@@ -59,8 +59,8 @@ impl kwp {
         &mut self,
         ui: &mut egui::Ui,
         s: f32,
-        card_h: f32,
         snap: &StatusSnapshot,
+        rect: Rect,
     ) {
         let pal = self.pal;
         let accent = pal.accent;
@@ -72,8 +72,8 @@ impl kwp {
                 note_colors[n] = self.channel_color(ch);
             }
         }
-        let (rect, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), card_h), Sense::hover());
+        crate::probe::scalar("piano_card_w", rect.width());
+        crate::probe::scalar("piano_card_h", rect.height());
         let p = ui.painter_at(rect);
         let card_r = cr(12.0 * s);
         p.rect_filled(rect, card_r, pal.panel);

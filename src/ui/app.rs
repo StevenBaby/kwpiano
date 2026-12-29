@@ -47,6 +47,10 @@ impl eframe::App for kwp {
                 crate::probe::Action::KeyboardApply { patch } => {
                     self.apply_probe_keyboard_json(&patch);
                 }
+                crate::probe::Action::CardSizesApply { patch } => {
+                    self.apply_card_sizes_json(&patch);
+                    ctx.request_repaint();
+                }
                 crate::probe::Action::MidiRefresh => {
                     self.midi.rescan_async(None);
                     crate::log::log("MIDI: manual rescan requested (MCP)");
@@ -952,6 +956,13 @@ impl eframe::App for kwp {
                 }
             }
             ui.separator();
+            if ui
+                .button(self.lang.pick("重置卡片大小", "Reset card sizes"))
+                .clicked()
+            {
+                self.reset_card_sizes();
+                ui.close();
+            }
             if ui
                 .add(
                     egui::Button::new(self.lang.pick("功能设置", "Settings"))
