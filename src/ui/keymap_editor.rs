@@ -163,6 +163,21 @@ impl kwp {
         crate::log::log(format!("keymap: edit mode ON ({})", self.keymap.name));
     }
 
+    /// Restore the default keymap (`kwpiano`) and key signature C.
+    /// Unavailable while a user custom keymap is active.
+    pub(super) fn restore_default_keymap(&mut self) -> bool {
+        if self.keymap.user {
+            crate::log::log("keymap: restore default unavailable for custom keymap");
+            return false;
+        }
+        self.exit_keymap_edit();
+        self.apply_keymap("kwpiano");
+        self.kbd.set_key_sig(0); // 恢复默认曲调 C
+        self.save_play_state();
+        crate::log::log("keymap: restored default keymap (kwpiano) and key signature C");
+        true
+    }
+
     pub(super) fn exit_keymap_edit(&mut self) {
         self.keymap_edit = false;
         self.keymap_edit_vk = None;
@@ -357,11 +372,7 @@ impl kwp {
                     )
                 });
             if restore.clicked() {
-                self.exit_keymap_edit();
-                self.apply_keymap("kwpiano");
-                self.kbd.set_key_sig(0); // 恢复默认曲调 C
-                self.save_play_state();
-                crate::log::log("keymap: restored default keymap (kwpiano) and key signature C");
+                self.restore_default_keymap();
                 egui::Popup::close_all(ui.ctx());
             }
             let edit_label = if self.keymap_edit {

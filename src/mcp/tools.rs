@@ -731,6 +731,11 @@ pub(super) fn tool_defs() -> Value {
                 "properties": {"on": {"type": "boolean"}},
                 "required": ["on"]
             }
+        },
+        {
+            "name": "keymap_reset",
+            "description": "Restore the default keyboard mapping (kwpiano) and key signature C. Unavailable when a user custom keymap is active.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         }
     ]);
     let extra8 = json!([
@@ -2396,6 +2401,20 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
             };
             let mut patch = serde_json::Map::new();
             patch.insert("keymap".to_string(), json!({"edit_mode": on}));
+            queue_runtime_patch(patch)
+        }
+        "keymap_reset" => {
+            let snap = crate::ui::runtime_snapshot();
+            let is_user = snap
+                .get("keymap")
+                .and_then(|k| k.get("user"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if is_user {
+                return json!({"error": "restore default is unavailable for custom keymaps"});
+            }
+            let mut patch = serde_json::Map::new();
+            patch.insert("keymap".to_string(), json!({"reset": true}));
             queue_runtime_patch(patch)
         }
         "channels_get" => {

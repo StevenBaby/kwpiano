@@ -937,6 +937,10 @@ impl kwp {
 
     fn probe_keymap(&mut self, v: &Value) {
         let Some(o) = v.as_object() else { return };
+        if o.get("reset").and_then(Value::as_bool) == Some(true) {
+            self.restore_default_keymap();
+            return;
+        }
         if let Some(on) = o.get("edit_mode").and_then(Value::as_bool) {
             self.keymap_edit = on;
             crate::log::log(format!("keymap edit mode: {on} (MCP)"));
