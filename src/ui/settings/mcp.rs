@@ -330,6 +330,11 @@ impl kwp {
             crate::config::update(|c| c.show_piano = Some(on));
             crate::log::log(format!("piano visible: {on} (MCP)"));
         }
+        if let Some(on) = b("piano_aspect_lock") {
+            self.piano_aspect_lock = on;
+            crate::config::update(|c| c.piano_aspect_lock = Some(on));
+            crate::log::log(format!("piano aspect lock: {on} (MCP)"));
+        }
         if let Some(q) = s("graphics_quality") {
             match q.to_ascii_lowercase().as_str() {
                 "high" | "medium" | "low" => {

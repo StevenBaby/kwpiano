@@ -194,6 +194,8 @@ pub struct kwp {
     stage_card_size: CardSize,
     layout_card_size: CardSize,
     piano_card_size: CardSize,
+    /// Lock piano card to the real-piano keybed aspect ratio.
+    piano_aspect_lock: bool,
     /// Show the native splash pre-window at startup (next launch).
     show_splash: bool,
     /// Flat 2D or projected 3D top-down piano view.
@@ -893,6 +895,7 @@ impl kwp {
                 w: cfg.piano_card_w,
                 h: cfg.piano_card_h,
             },
+            piano_aspect_lock: cfg.piano_aspect_lock.unwrap_or(true),
             show_splash: cfg.show_splash.unwrap_or(true),
             piano_view: PianoView::from_key(cfg.piano_view.as_deref()),
             piano_3d_keys: Vec::with_capacity(88),

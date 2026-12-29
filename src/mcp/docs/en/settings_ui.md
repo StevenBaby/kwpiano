@@ -13,6 +13,7 @@ Windows & debugging:
 - `viewport_info`, `viewport_cmd {window, cmd}` (maximize/restore/minimize/close/fullscreen/unfullscreen/focus/repaint, etc.), `fullscreen {window?, on?}`, `window_set {window?, x, y, width, height, maximized?}`.
 - `ui_metrics`: last frame UI size, scale and section rects; `metrics_push` records custom measurements.
 - `cards_get` / `cards_set`: read or resize the three main-window cards (`stage`, `layout`, `piano`). `cards_set` accepts `stage_w`, `stage_h`, `layout_w`, `layout_h`, `piano_w`, `piano_h` in UI base units (multiplied by the UI scale; `null` resets a dimension) or `{"reset": true}`; changes are queued to the UI thread and persisted in config.
+- `piano_aspect_lock` (setting, default true): keeps the piano keybed at a real acoustic-piano aspect ratio (52 white keys × 23.5 mm wide / 150 mm long, ≈ 8.15:1). While enabled, resizing the piano card links width and height.
 - `screenshot {window?, path?}`: capture an in-app viewport to PNG.
 - `runtime_get`, `audio_get`, `audio_control {action:"asio_panel"|"restart"}`, `app_info`, `app_restart`, `app_quit`, `log_tail {lines?}`, `terminal {tab?, clear?}`.
 - Note: `app_restart` / `app_quit` terminate the current process; avoid unless needed.

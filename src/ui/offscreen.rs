@@ -674,26 +674,10 @@ impl kwp {
 
                         // Reserve room for the piano card below the layout card
                         // (the status footer lives inside the layout card).
-                        let piano_h = if self.show_piano {
-                            self.card_height(
-                                super::card_resize::CardKind::Piano,
-                                PIANO_H,
-                                PIANO_MIN_H,
-                                PIANO_MAX_H,
-                                s,
-                            )
+                        let (piano_w, piano_h) = if self.show_piano {
+                            self.piano_card_effective_size(s, avail_w)
                         } else {
-                            0.0
-                        };
-                        let piano_w = if self.show_piano {
-                            self.card_width(
-                                super::card_resize::CardKind::Piano,
-                                s,
-                                avail_w,
-                                PIANO_MIN_W,
-                            )
-                        } else {
-                            0.0
+                            (0.0, 0.0)
                         };
                         let mut reserved = 8.0 * s;
                         if self.show_piano {

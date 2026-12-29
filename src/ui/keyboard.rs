@@ -155,8 +155,8 @@ pub(super) fn build_piano(area: Rect, out: &mut Vec<PianoKey>) {
             wi += 1;
         }
     }
-    let bw = ww * 0.60;
-    let bh = area.height() * 0.62;
+    let bw = ww * (13.7 / 23.5); // real black key width 13.7 mm vs 23.5 mm white pitch
+    let bh = area.height() * (95.0 / 150.0); // real black key visible length 95 mm vs 150 mm white key
     let mut whites_before = 0usize;
     for n in NOTE_MIN..=NOTE_MAX {
         if is_white(n) {

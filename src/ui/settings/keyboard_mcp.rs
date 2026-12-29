@@ -51,6 +51,7 @@ impl kwp {
                 "keymap": self.keymap.name,
                 "keymaps": keymaps,
                 "show_piano": self.show_piano,
+                "piano_aspect_lock": self.piano_aspect_lock,
                 "piano_view": self.piano_view.key(),
                 "key_label_style": self.label_style.key(),
                 "active_note_style": self.active_note_style.key(),

@@ -1,5 +1,23 @@
 use super::*;
 
+/// Standard acoustic-piano keybed: 52 white keys × 23.5 mm pitch ≈ 1222 mm
+/// wide, visible white-key length 150 mm → width/height ≈ 8.147.
+pub(super) const PIANO_KEYBED_ASPECT: f32 = 52.0 * 23.5 / 150.0;
+/// Horizontal padding inside the piano card (14 base units each side).
+pub(super) const PIANO_CARD_PAD_X_BASE: f32 = 28.0;
+/// Vertical overhead inside the piano card: pad_y×2 + strip 6 + gap 8.
+pub(super) const PIANO_CARD_OVERHEAD_Y_BASE: f32 = 38.0;
+
+/// Piano card height (base units) whose inner keybed matches the real ratio.
+pub(super) fn piano_card_h_for_w_base(w_base: f32) -> f32 {
+    ((w_base - PIANO_CARD_PAD_X_BASE).max(10.0) / PIANO_KEYBED_ASPECT) + PIANO_CARD_OVERHEAD_Y_BASE
+}
+
+/// Piano card width (base units) for a given real-ratio card height.
+pub(super) fn piano_card_w_for_h_base(h_base: f32) -> f32 {
+    ((h_base - PIANO_CARD_OVERHEAD_Y_BASE).max(10.0) * PIANO_KEYBED_ASPECT) + PIANO_CARD_PAD_X_BASE
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CardKind {
     Stage,
@@ -62,6 +80,31 @@ impl kwp {
             .unwrap_or(default_base)
             .clamp(min_base, max_base.max(min_base));
         base * s
+    }
+
+    /// Effective piano card size in points, honoring the optional real-piano
+    /// keybed aspect lock. When locked, height follows width (and width is
+    /// clamped so the keybed stays between the height limits).
+    pub(super) fn piano_card_effective_size(&self, s: f32, avail_w: f32) -> (f32, f32) {
+        if !self.piano_aspect_lock {
+            return (
+                self.card_width(CardKind::Piano, s, avail_w, PIANO_MIN_W),
+                self.card_height(CardKind::Piano, PIANO_H, PIANO_MIN_H, PIANO_MAX_H, s),
+            );
+        }
+        let avail_base = (avail_w / s).max(1.0);
+        let min_w = PIANO_MIN_W.max(piano_card_w_for_h_base(PIANO_MIN_H));
+        let min_w = min_w.min(avail_base);
+        let max_w = avail_base
+            .min(piano_card_w_for_h_base(PIANO_MAX_H))
+            .max(min_w);
+        let w_base = self
+            .piano_card_size
+            .w
+            .unwrap_or(avail_base)
+            .clamp(min_w, max_w);
+        let h_base = piano_card_h_for_w_base(w_base).min(PIANO_MAX_H).max(1.0);
+        (w_base * s, h_base * s)
     }
 
     pub(super) fn persist_card_sizes(&self) {
@@ -219,24 +262,66 @@ impl kwp {
             let start = ui.data(|d| d.get_temp::<[f32; 2]>(start_id));
             if let Some(start) = start {
                 let avail_base = (avail_w / s).max(1.0);
-                let min_w = min_w_base.min(avail_base);
                 let mut size = self.card_size(kind);
-                if drag_w {
+                let piano_locked = kind == CardKind::Piano && self.piano_aspect_lock;
+                if piano_locked {
+                    let min_w = min_w_base
+                        .max(piano_card_w_for_h_base(min_h_base))
+                        .min(avail_base);
+                    let max_w = avail_base
+                        .min(piano_card_w_for_h_base(max_h_base))
+                        .max(min_w);
                     let dx = if right_resp.dragged() {
                         right_resp.total_drag_delta().map(|v| v.x).unwrap_or(0.0)
                     } else {
                         corner_resp.total_drag_delta().map(|v| v.x).unwrap_or(0.0)
                     };
-                    size.w = Some((start[0] + dx / s).clamp(min_w, avail_base));
-                }
-                if drag_h {
                     let dy = if bottom_resp.dragged() {
                         bottom_resp.total_drag_delta().map(|v| v.y).unwrap_or(0.0)
                     } else {
                         corner_resp.total_drag_delta().map(|v| v.y).unwrap_or(0.0)
                     };
-                    size.h =
-                        Some((start[1] + dy / s).clamp(min_h_base, max_h_base.max(min_h_base)));
+                    let use_width = if drag_w && drag_h {
+                        dx.abs() >= dy.abs()
+                    } else {
+                        drag_w
+                    };
+                    if use_width {
+                        let new_w = (start[0] + dx / s).clamp(min_w, max_w);
+                        let new_h = piano_card_h_for_w_base(new_w)
+                            .clamp(min_h_base, max_h_base.max(min_h_base));
+                        size.w = Some(new_w);
+                        size.h = Some(new_h);
+                    } else {
+                        let min_h = piano_card_h_for_w_base(min_w)
+                            .max(min_h_base)
+                            .min(max_h_base.max(min_h_base));
+                        let new_h = (start[1] + dy / s).clamp(min_h, max_h_base.max(min_h_base));
+                        let new_w = piano_card_w_for_h_base(new_h).clamp(min_w, max_w);
+                        let final_h = piano_card_h_for_w_base(new_w)
+                            .clamp(min_h_base, max_h_base.max(min_h_base));
+                        size.w = Some(new_w);
+                        size.h = Some(final_h);
+                    }
+                } else {
+                    if drag_w {
+                        let dx = if right_resp.dragged() {
+                            right_resp.total_drag_delta().map(|v| v.x).unwrap_or(0.0)
+                        } else {
+                            corner_resp.total_drag_delta().map(|v| v.x).unwrap_or(0.0)
+                        };
+                        size.w =
+                            Some((start[0] + dx / s).clamp(min_w_base.min(avail_base), avail_base));
+                    }
+                    if drag_h {
+                        let dy = if bottom_resp.dragged() {
+                            bottom_resp.total_drag_delta().map(|v| v.y).unwrap_or(0.0)
+                        } else {
+                            corner_resp.total_drag_delta().map(|v| v.y).unwrap_or(0.0)
+                        };
+                        size.h =
+                            Some((start[1] + dy / s).clamp(min_h_base, max_h_base.max(min_h_base)));
+                    }
                 }
                 *self.card_size_mut(kind) = size;
                 ui.ctx().request_repaint();

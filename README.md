@@ -53,7 +53,7 @@ These bindings can be changed in the right-click Keyboard map menu: switch bundl
 - **Top status bar**: shows the current sound source, MIDI input, volume, theme switch and fullscreen button.
 - **Performance card**: shows the last note, held notes and chord (note and chord spelling follows the selected key signature), L/R level meters, voice count, sustain state, and the active reference pitch / temperament.
 - **Computer keyboard layout**: 104-key full size or 61-key compact layout; keycaps show note names or numbered solfège; only actually pressed keys light up.
-- **88-key piano**: 2D flat and 3D top-down views; keys light up by pitch, and notes held by sustain fade out smoothly after release.
+- **88-key piano**: 2D flat and 3D top-down views; keys light up by pitch, and notes held by sustain fade out smoothly after release. Keys use real acoustic-piano proportions (52 white keys × 23.5 mm wide / 150 mm long); **Settings → Interface → Piano ratio → Lock to real piano aspect ratio** keeps the card's width and height linked (on by default) and can be turned off for free stretching.
 - **Bottom status bar**: quickly switch solfège mode, key signature (circle-of-fifths order), left/right velocity, left/right octave and Sustain latch.
 
 ## Sounds and Engines
