@@ -27,23 +27,50 @@ pub(super) fn write_midi_export(s: &ExportSettings) -> Result<(), String> {
         (ms.max(0.0) / 500.0 * ppqn as f64).round() as u64
     };
     let mut evs: Vec<(u64, usize, u8, u8, u8)> = Vec::new();
+    let mut snap = s.live_keys.clone();
     for (order, e) in compiled.events.iter().enumerate() {
         let tick = ms_to_tick(e.time_ms);
-        if let crate::song::PlayAction::FpmKey {
-            down,
-            note,
-            vel,
-            channel,
-            ..
-        } = &e.action
-        {
-            let ch: u8 = if *channel == 1 { 1 } else { 0 };
-            if *down {
-                evs.push((tick, order, 0x90 | ch, note & 0x7f, (*vel).max(1) & 0x7f));
-            } else {
-                evs.push((tick, order, 0x80 | ch, note & 0x7f, 0));
+        match &e.action {
+            crate::song::PlayAction::Config(cfg) => {
+                if e.time_ms > 0.0
+                    && let Some(snap) = snap.as_mut()
+                {
+                    crate::song::apply_fpm_group_config_to_snapshot(snap, cfg);
+                }
+                continue;
             }
-            continue;
+            crate::song::PlayAction::KeyMap(km) => {
+                if e.time_ms > 0.0
+                    && let Some(snap) = snap.as_mut()
+                {
+                    crate::song::apply_fpm_group_keymap_to_snapshot(snap, km);
+                }
+                continue;
+            }
+            crate::song::PlayAction::FpmKey {
+                vk,
+                down,
+                note,
+                vel,
+                channel,
+            } => {
+                if let Some((msg, ch_disp)) =
+                    super::resolve_export_fpm_key(snap.as_ref(), *vk, *down, *note, *vel, *channel)
+                {
+                    let ch: u8 = if ch_disp == 1 { 1 } else { 0 };
+                    match msg {
+                        SynthMsg::NoteOn { note, vel } => {
+                            evs.push((tick, order, 0x90 | ch, note & 0x7f, vel & 0x7f))
+                        }
+                        SynthMsg::NoteOff { note } => {
+                            evs.push((tick, order, 0x80 | ch, note & 0x7f, 0))
+                        }
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            _ => {}
         }
         let crate::song::PlayAction::Midi { msg, channel } = &e.action else {
             continue;

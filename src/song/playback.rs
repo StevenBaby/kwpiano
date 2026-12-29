@@ -465,32 +465,49 @@ pub fn load_playback(path: &Path, shared: Arc<SynthShared>) -> Result<(), String
     start_playback_internal(path, &shared, 0.0, true, true)
 }
 
-/// Resolve an FPM key event through the live keyboard snapshot: current keymap
-/// offset + hand, live octave/velocity/hand-channel mapping and live key
-/// signature transposition. Returns `(note, velocity, display_channel)`.
+/// Apply a FreePiano setting-group config snapshot to a live keyboard state.
+pub(crate) fn apply_fpm_group_config_to_snapshot(
+    snap: &mut crate::keys::LiveKeySnapshot,
+    cfg: &crate::song::SongDisplayConfig,
+) {
+    snap.key_sig = (cfg.key_sig as i32).rem_euclid(12);
+    snap.octaves = [cfg.octave[0] as i32, cfg.octave[1] as i32];
+    snap.velocities = [cfg.velocity[0] as i32, cfg.velocity[1] as i32];
+}
+
+/// Apply a FreePiano embedded keymap snapshot to a live keyboard state while
+/// keeping its current key signature / octaves / velocities / hand channels.
+pub(crate) fn apply_fpm_group_keymap_to_snapshot(
+    snap: &mut crate::keys::LiveKeySnapshot,
+    km: &KeyMap,
+) {
+    *snap = crate::keys::LiveKeySnapshot::build(
+        km,
+        snap.key_sig,
+        snap.octaves,
+        snap.velocities,
+        snap.hand_channels,
+    );
+}
+
 fn fpm_group_config_to_shared(shared: &SynthShared, cfg: &crate::song::SongDisplayConfig) {
     if let Some(mut snap) = shared.live_keys() {
-        snap.key_sig = (cfg.key_sig as i32).rem_euclid(12);
-        snap.octaves = [cfg.octave[0] as i32, cfg.octave[1] as i32];
-        snap.velocities = [cfg.velocity[0] as i32, cfg.velocity[1] as i32];
+        apply_fpm_group_config_to_snapshot(&mut snap, cfg);
         shared.set_live_keys(snap);
     }
 }
 
 fn fpm_group_keymap_to_shared(shared: &SynthShared, km: &KeyMap) {
-    if let Some(snap) = shared.live_keys() {
-        let new = crate::keys::LiveKeySnapshot::build(
-            km,
-            snap.key_sig,
-            snap.octaves,
-            snap.velocities,
-            snap.hand_channels,
-        );
-        shared.set_live_keys(new);
+    if let Some(mut snap) = shared.live_keys() {
+        apply_fpm_group_keymap_to_snapshot(&mut snap, km);
+        shared.set_live_keys(snap);
     }
 }
 
-fn live_fpm_note(snap: &crate::keys::LiveKeySnapshot, vk: u16) -> Option<(u8, u8, i8)> {
+/// Resolve an FPM key event through the live keyboard snapshot: current keymap
+/// offset + hand, live octave/velocity/hand-channel mapping and live key
+/// signature transposition. Returns `(note, velocity, display_channel)`.
+pub(crate) fn live_fpm_note(snap: &crate::keys::LiveKeySnapshot, vk: u16) -> Option<(u8, u8, i8)> {
     let (off, hand) = snap.notes.get(vk as usize).copied().flatten()?;
     let hand = hand as usize;
     let mapped = if hand < 2 {

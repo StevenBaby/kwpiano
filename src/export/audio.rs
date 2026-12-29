@@ -9,6 +9,57 @@ use std::sync::mpsc::Sender;
 
 // ---------------------------------------------------------------------------
 
+/// Build the sorted export audio timeline. FPM key events are resolved through
+/// the live keyboard snapshot captured when export started (so key signature,
+/// velocity, octave and keymap edits are reflected in the exported audio);
+/// later FPM setting-group switches update that snapshot as during playback.
+fn export_audio_events(
+    compiled: &crate::song::CompiledSong,
+    s: &ExportSettings,
+    speed: f64,
+) -> Vec<(f64, SynthMsg, i8)> {
+    let mut snap = s.live_keys.clone();
+    let mut events = Vec::new();
+    for e in &compiled.events {
+        let t = e.time_ms / speed;
+        match &e.action {
+            crate::song::PlayAction::Midi { msg, channel } => {
+                events.push((t, *msg, *channel));
+            }
+            crate::song::PlayAction::FpmKey {
+                vk,
+                down,
+                note,
+                vel,
+                channel,
+            } => {
+                if let Some((msg, ch)) =
+                    super::resolve_export_fpm_key(snap.as_ref(), *vk, *down, *note, *vel, *channel)
+                {
+                    events.push((t, msg, ch));
+                }
+            }
+            crate::song::PlayAction::Config(cfg) => {
+                if e.time_ms > 0.0
+                    && let Some(snap) = snap.as_mut()
+                {
+                    crate::song::apply_fpm_group_config_to_snapshot(snap, cfg);
+                }
+            }
+            crate::song::PlayAction::KeyMap(km) => {
+                if e.time_ms > 0.0
+                    && let Some(snap) = snap.as_mut()
+                {
+                    crate::song::apply_fpm_group_keymap_to_snapshot(snap, km);
+                }
+            }
+            crate::song::PlayAction::Key { .. } => {}
+        }
+    }
+    events.sort_by(|a, b| a.0.total_cmp(&b.0));
+    events
+}
+
 pub(super) fn render_audio_to_wav(
     s: &ExportSettings,
     wav_path: &Path,
@@ -16,34 +67,7 @@ pub(super) fn render_audio_to_wav(
 ) -> Result<f64, String> {
     let compiled = crate::song::compile_song(&s.source)?;
     let speed = s.playback_speed.clamp(0.25, 4.0) as f64;
-    let mut events: Vec<(f64, SynthMsg, i8)> = compiled
-        .events
-        .iter()
-        .filter_map(|e| match &e.action {
-            crate::song::PlayAction::Midi { msg, channel } => {
-                Some((e.time_ms / speed, *msg, *channel))
-            }
-            crate::song::PlayAction::FpmKey {
-                down,
-                note,
-                vel,
-                channel,
-                ..
-            } => {
-                let msg = if *down {
-                    SynthMsg::NoteOn {
-                        note: *note,
-                        vel: (*vel).max(1),
-                    }
-                } else {
-                    SynthMsg::NoteOff { note: *note }
-                };
-                Some((e.time_ms / speed, msg, *channel))
-            }
-            _ => None,
-        })
-        .collect();
-    events.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let events = export_audio_events(&compiled, s, speed);
     let sr = s.sample_rate.max(8000);
     let duration_ms = (compiled.duration_ms.max(0.0) / speed + 2500.0).max(1000.0);
     let total_frames = ((duration_ms / 1000.0) * sr as f64).ceil() as usize;
@@ -142,34 +166,7 @@ pub(super) fn render_vst_audio_to_wav(
         .ok_or_else(|| "未配置 VST 插件".to_string())?;
     let compiled = crate::song::compile_song(&s.source)?;
     let speed = s.playback_speed.clamp(0.25, 4.0) as f64;
-    let mut events: Vec<(f64, SynthMsg, i8)> = compiled
-        .events
-        .iter()
-        .filter_map(|e| match &e.action {
-            crate::song::PlayAction::Midi { msg, channel } => {
-                Some((e.time_ms / speed, *msg, *channel))
-            }
-            crate::song::PlayAction::FpmKey {
-                down,
-                note,
-                vel,
-                channel,
-                ..
-            } => {
-                let msg = if *down {
-                    SynthMsg::NoteOn {
-                        note: *note,
-                        vel: (*vel).max(1),
-                    }
-                } else {
-                    SynthMsg::NoteOff { note: *note }
-                };
-                Some((e.time_ms / speed, msg, *channel))
-            }
-            _ => None,
-        })
-        .collect();
-    events.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let events = export_audio_events(&compiled, s, speed);
     let sr = s.sample_rate.max(8000);
     let duration_ms = (compiled.duration_ms.max(0.0) / speed + 2500.0).max(1000.0);
     let total_frames = ((duration_ms / 1000.0) * sr as f64).ceil() as usize;

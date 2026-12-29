@@ -196,6 +196,15 @@ impl kwp {
                 voices: Vec::new(),
                 voice_cap: 0,
             }));
+        // Capture current live keyboard state (key signature, L/R velocities,
+        // octaves, hand mapping, keymap) so exports reflect playback-time edits.
+        let live_keys = Some(crate::keys::LiveKeySnapshot::build(
+            &self.keymap,
+            self.kbd.key_sig(),
+            [self.kbd.octave(0), self.kbd.octave(1)],
+            [self.kbd.velocity(0), self.kbd.velocity(1)],
+            self.kbd.hand_channels(),
+        ));
         let settings = ExportSettings {
             source: dlg.source.clone(),
             title: dlg.title.clone(),
@@ -222,6 +231,7 @@ impl kwp {
             cancel: cancel.clone(),
             ffmpeg_pid: pid.clone(),
             voice_timeline,
+            live_keys,
             english: matches!(self.lang, UiLang::En),
         };
         let (video_tx, video_rx) = if dlg.format == ExportFormat::Mp4 {
@@ -272,12 +282,18 @@ impl kwp {
                         voice_timeline,
                         render_device,
                         playback_speed,
+                        live_keys,
                     } => {
                         let src = d.source.clone();
                         let tx = self.export_video_tx.take();
                         match (
                             tx,
-                            crate::song::begin_offline_playback(&src, &self.shared, playback_speed),
+                            crate::song::begin_offline_playback(
+                                &src,
+                                &self.shared,
+                                playback_speed,
+                                live_keys,
+                            ),
                         ) {
                             (Some(vtx), Ok(_)) => {
                                 egui::Popup::close_all(ctx);

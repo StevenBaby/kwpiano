@@ -31,10 +31,16 @@ struct OfflineState {
     last_vel: u8,
     last_seq: u32,
     snap: StatusSnapshot,
+    live_keys: Option<crate::keys::LiveKeySnapshot>,
 }
 
 impl OfflineState {
-    fn new(events: Vec<PlayEvent>, duration_ms: f64, speed: f32) -> Self {
+    fn new(
+        events: Vec<PlayEvent>,
+        duration_ms: f64,
+        speed: f32,
+        live_keys: Option<crate::keys::LiveKeySnapshot>,
+    ) -> Self {
         Self {
             events,
             idx: 0,
@@ -50,6 +56,7 @@ impl OfflineState {
             last_vel: 0,
             last_seq: 0,
             snap: StatusSnapshot::default(),
+            live_keys,
         }
     }
 
@@ -132,7 +139,7 @@ impl OfflineState {
         };
     }
 
-    fn apply_event(&mut self, action: &PlayAction) {
+    fn apply_event(&mut self, action: &PlayAction, time_ms: f64) {
         match action {
             PlayAction::Midi { msg, channel } => match *msg {
                 SynthMsg::NoteOn { note, vel } => {
@@ -151,21 +158,43 @@ impl OfflineState {
                 _ => {}
             },
             PlayAction::FpmKey {
+                vk,
                 down,
                 note,
                 vel,
                 channel,
-                ..
             } => {
-                if *down {
+                if let Some(snap) = self.live_keys.as_ref() {
+                    if let Some((n, v, ch)) = crate::song::live_fpm_note(snap, *vk) {
+                        if *down {
+                            self.note_on(n, v, ch);
+                        } else {
+                            self.note_off(n, ch);
+                        }
+                    }
+                } else if *down {
                     self.note_on(*note, (*vel).max(1), *channel);
                 } else {
                     self.note_off(*note, *channel);
                 }
             }
             PlayAction::Key { vk, down } => set_song_key(*vk, *down),
-            PlayAction::Config(cfg) => set_song_display(*cfg),
-            PlayAction::KeyMap(km) => set_song_keymap(km.clone()),
+            PlayAction::Config(cfg) => {
+                set_song_display(*cfg);
+                if time_ms > 0.0
+                    && let Some(snap) = self.live_keys.as_mut()
+                {
+                    crate::song::apply_fpm_group_config_to_snapshot(snap, cfg);
+                }
+            }
+            PlayAction::KeyMap(km) => {
+                set_song_keymap(km.clone());
+                if time_ms > 0.0
+                    && let Some(snap) = self.live_keys.as_mut()
+                {
+                    crate::song::apply_fpm_group_keymap_to_snapshot(snap, km);
+                }
+            }
         }
     }
 
@@ -184,7 +213,8 @@ impl OfflineState {
         self.position_ms = target;
         while self.idx < self.events.len() && self.events[self.idx].time_ms <= target {
             let action = self.events[self.idx].action.clone();
-            self.apply_event(&action);
+            let time_ms = self.events[self.idx].time_ms;
+            self.apply_event(&action, time_ms);
             self.idx += 1;
         }
         self.rebuild_snapshot();
@@ -242,6 +272,7 @@ pub fn begin_offline_playback(
     path: &Path,
     shared: &std::sync::Arc<crate::synth::SynthShared>,
     playback_speed: f32,
+    live_keys: Option<crate::keys::LiveKeySnapshot>,
 ) -> Result<f64, String> {
     INPUT_LOCKED.store(true, Ordering::SeqCst);
     if super::is_playing() {
@@ -257,7 +288,7 @@ pub fn begin_offline_playback(
     crate::synth::channel_notes::all_notes_off();
     shared.send_playback(SynthMsg::SustainLevel(0.0));
     shared.send_playback(SynthMsg::AllNotesOff);
-    let state = OfflineState::new(compiled.events, duration_ms, playback_speed);
+    let state = OfflineState::new(compiled.events, duration_ms, playback_speed, live_keys);
     if let Ok(mut g) = offline_lock().lock() {
         *g = Some(state);
     }

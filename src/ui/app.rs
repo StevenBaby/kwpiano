@@ -57,7 +57,11 @@ impl eframe::App for kwp {
                 other => self.handle_probe_input(other),
             }
         }
-        self.apply_pending_song_group();
+        // Keep the current temporary keyboard layout/key/velocity state during
+        // offline export; the song's initial display group must not overwrite it.
+        if self.offline_video.is_none() {
+            self.apply_pending_song_group();
+        }
         self.sync_live_key_snapshot();
         #[cfg(feature = "mcp")]
         {

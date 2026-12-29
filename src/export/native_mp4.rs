@@ -196,6 +196,7 @@ pub(super) fn encode_mp4_native(
             voice_timeline: s.voice_timeline.clone(),
             render_device: super::export_render_device(s),
             playback_speed: s.playback_speed,
+            live_keys: s.live_keys.clone(),
         });
         let start = std::time::Instant::now();
         let mut width = 0u32;

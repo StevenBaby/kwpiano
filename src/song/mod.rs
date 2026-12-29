@@ -24,6 +24,9 @@ pub use format::{
 pub use offline::{
     begin_offline_playback, finish_offline_playback, input_locked, set_offline_position,
 };
+pub(crate) use playback::{
+    apply_fpm_group_config_to_snapshot, apply_fpm_group_keymap_to_snapshot, live_fpm_note,
+};
 pub use playback::{
     close_song, fpm_meta_state, is_paused, last_song, load_playback, loop_enabled, meta_revision,
     playback_speed, replay_playback, save_song_meta, save_song_meta_as, seek_playback,

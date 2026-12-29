@@ -174,6 +174,10 @@ pub struct ExportSettings {
     pub ffmpeg_pid: Arc<AtomicU32>,
     /// Per-frame voice counts shared with the offscreen video UI.
     pub voice_timeline: Arc<std::sync::Mutex<VoiceTimeline>>,
+    /// Live keyboard snapshot at export start (current key signature, play
+    /// velocities, octaves, hand mapping and keymap) used to render FPM key
+    /// events the same way live playback does.
+    pub live_keys: Option<crate::keys::LiveKeySnapshot>,
     /// Use English progress/status text.
     pub english: bool,
 }
@@ -186,6 +190,40 @@ pub fn cancelled_error() -> String {
 
 pub(super) fn is_cancelled(s: &ExportSettings) -> bool {
     s.cancel.load(Ordering::Relaxed)
+}
+
+/// Resolve one FPM key event for offline export using the live keyboard
+/// snapshot captured at export start (current key signature, velocities,
+/// octaves and keymap). `None` means the key is unmapped in the live keymap
+/// and should stay silent. Falls back to the compiled FPM values when no live
+/// snapshot is present.
+pub(super) fn resolve_export_fpm_key(
+    snap: Option<&crate::keys::LiveKeySnapshot>,
+    vk: u16,
+    down: bool,
+    note: u8,
+    vel: u8,
+    channel: i8,
+) -> Option<(crate::synth::SynthMsg, i8)> {
+    if let Some(snap) = snap {
+        let (n, v, ch) = crate::song::live_fpm_note(snap, vk)?;
+        let msg = if down {
+            crate::synth::SynthMsg::NoteOn { note: n, vel: v }
+        } else {
+            crate::synth::SynthMsg::NoteOff { note: n }
+        };
+        Some((msg, ch))
+    } else {
+        let msg = if down {
+            crate::synth::SynthMsg::NoteOn {
+                note,
+                vel: vel.max(1),
+            }
+        } else {
+            crate::synth::SynthMsg::NoteOff { note }
+        };
+        Some((msg, channel))
+    }
 }
 
 pub fn kill_pid(pid: u32) {
@@ -245,6 +283,7 @@ pub enum ExportMsg {
         voice_timeline: Arc<std::sync::Mutex<VoiceTimeline>>,
         render_device: Option<ExportRenderDevice>,
         playback_speed: f32,
+        live_keys: Option<crate::keys::LiveKeySnapshot>,
     },
     Cancelled,
     Done(Result<PathBuf, String>),

@@ -51,6 +51,7 @@ pub(super) fn encode_mp4_offline(
         voice_timeline: s.voice_timeline.clone(),
         render_device: super::export_render_device(s),
         playback_speed: s.playback_speed,
+        live_keys: s.live_keys.clone(),
     });
     let render_start = std::time::Instant::now();
     let first = rx.recv().map_err(|_| {
