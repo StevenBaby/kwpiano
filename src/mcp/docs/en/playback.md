@@ -4,6 +4,7 @@ kwpiano plays songs through its own transport for `.fpm` (FreePiano) and `.mid/.
 
 Tools:
 - `song_open {path, autoplay?: true}`: open and (by default) play; FPM loads embedded keymap, setting groups, left/right channels, Sustain, etc.
+- `file_drop {paths:[...]} / {path}`: simulate dropping files onto the main window using the drag/drop flow; `.fpm/.mid/.midi` open like `song_open`, `.map` loads a keymap; for multiple files the first supported file wins.
 - `song_play` / `song_pause` / `song_stop`: play, pause, stop.
 - `song_seek {position_ms}`, `song_loop {on}`, `song_speed {rate}` (0.25–4.0).
 - `song_status`: returns `playing/paused/title/position_ms/duration_ms/path/loop/speed/is_fpm/meta`; `meta` has FPM title/author/instrument/comment.

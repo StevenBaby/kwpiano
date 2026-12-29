@@ -17,10 +17,23 @@ impl kwp {
         if files.is_empty() {
             return;
         }
+        let paths: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
+        self.handle_dropped_paths(paths);
+    }
+
+    /// Shared implementation for real drag-and-drop and the MCP `file_drop`
+    /// tool (so agents exercise the exact same open flow).
+    pub(super) fn handle_dropped_paths(&mut self, paths: Vec<PathBuf>) {
+        if self.offline_video.is_some() {
+            crate::log::log("drop: ignored while offline export is running");
+            return;
+        }
+        if paths.is_empty() {
+            return;
+        }
         let mut chosen: Option<(PathBuf, DropKind)> = None;
         let mut ignored = 0usize;
-        for file in files {
-            let path = file.path().to_path_buf();
+        for path in paths {
             let ext = path
                 .extension()
                 .and_then(|e| e.to_str())

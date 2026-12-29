@@ -105,6 +105,13 @@ impl kwp {
                     }
                 }
             }
+            Action::DropFiles { paths } => {
+                let paths = paths
+                    .into_iter()
+                    .map(std::path::PathBuf::from)
+                    .collect::<Vec<_>>();
+                self.handle_dropped_paths(paths);
+            }
             Action::SongPlay => {
                 if crate::song::is_paused() {
                     let _ = crate::song::toggle_pause(&self.shared);

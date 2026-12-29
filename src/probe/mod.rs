@@ -57,6 +57,7 @@ pub enum Action {
     KeyDown(u16),
     KeyUp(u16),
     SongOpen { path: String, autoplay: bool },
+    DropFiles { paths: Vec<String> },
     SongPlay,
     SongPause,
     SongStop,

@@ -286,6 +286,18 @@ pub(super) fn tool_defs() -> Value {
             }
         },
         {
+            "name": "file_drop",
+            "description": "Simulate dropping files onto the main window using the drag/drop open flow: .fpm/.mid/.midi songs open like File → Open, .map loads a keymap. For multiple files the first supported file is opened; others are ignored/logged. Relative paths resolve in the song/keymap/data folders.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "paths": {"type": "array", "items": {"type": "string"}},
+                    "path": {"type": "string"}
+                },
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "song_play",
             "description": "Start/resume song playback. Without path, resumes paused playback or replays the last opened song; with path, opens and plays it.",
             "inputSchema": {
@@ -1255,6 +1267,12 @@ fn resolve_song_path(raw: &str) -> std::path::PathBuf {
     if song.exists() {
         return song;
     }
+    if let Some(km_dir) = crate::keymap::user_keymap_dir() {
+        let km = km_dir.join(&p);
+        if km.exists() {
+            return km;
+        }
+    }
     let data = crate::paths::data_dir().join(&p);
     if data.exists() {
         return data;
@@ -1509,6 +1527,43 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
                 autoplay,
             });
             json!({"ok": true, "path": p, "autoplay": autoplay})
+        }
+        "file_drop" => {
+            let mut raw_paths: Vec<String> = Vec::new();
+            if let Some(arr) = args.get("paths").and_then(|v| v.as_array()) {
+                for v in arr {
+                    if let Some(s) = v.as_str()
+                        && !s.trim().is_empty()
+                    {
+                        raw_paths.push(s.trim().to_string());
+                    }
+                }
+            }
+            if let Some(s) = args.get("path").and_then(|v| v.as_str())
+                && !s.trim().is_empty()
+            {
+                raw_paths.push(s.trim().to_string());
+            }
+            if raw_paths.is_empty() {
+                return json!({"error": "missing path or paths"});
+            }
+            let mut found: Vec<String> = Vec::new();
+            let mut missing: Vec<String> = Vec::new();
+            for raw in raw_paths {
+                let p = resolve_song_path(&raw);
+                if p.is_file() {
+                    found.push(p.to_string_lossy().to_string());
+                } else {
+                    missing.push(raw);
+                }
+            }
+            if found.is_empty() {
+                return json!({"error": format!("file(s) not found: {}", missing.join(", "))});
+            }
+            super::viewport::push_action(Action::DropFiles {
+                paths: found.clone(),
+            });
+            json!({"ok": true, "queued": true, "paths": found, "missing": missing})
         }
         "song_play" => {
             if let Some(raw) = args.get("path").and_then(|v| v.as_str()) {

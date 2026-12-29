@@ -4,6 +4,7 @@
 
 工具：
 - `song_open {path, autoplay?: true}`：打开并默认播放；FPM 会加载内嵌 keymap、设置组、左右手通道、Sustain 等。
+- `file_drop {paths:[...]} / {path}`：模拟把文件拖到主窗口走拖拽打开流程；`.fpm/.mid/.midi` 等同 `song_open`，`.map` 加载键盘映射；多个文件只打开第一个支持的。
 - `song_play` / `song_pause` / `song_stop`：播放、暂停、停止。
 - `song_seek {position_ms}`、`song_loop {on}`、`song_speed {rate}`（0.25–4.0）。
 - `song_status`：返回 `playing/paused/title/position_ms/duration_ms/path/loop/speed/is_fpm/meta`；`meta` 为 FPM 的 title/author/instrument/comment。
