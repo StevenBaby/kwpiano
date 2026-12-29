@@ -9,6 +9,12 @@ pub(super) const PIANO_CARD_PAD_X_BASE: f32 = 28.0;
 pub(super) const PIANO_CARD_OVERHEAD_Y_BASE: f32 = 38.0;
 /// Gap used by the default stacked layout (base units).
 pub(super) const CARD_GAP_BASE: f32 = 8.0;
+/// Default size / limits of the floating staff-notation card (base units).
+pub(super) const STAFF_DEFAULT_W: f32 = 720.0;
+pub(super) const STAFF_DEFAULT_H: f32 = 220.0;
+pub(super) const STAFF_MIN_W: f32 = 420.0;
+pub(super) const STAFF_MIN_H: f32 = 160.0;
+pub(super) const STAFF_MAX_H: f32 = 520.0;
 
 /// Piano card height (base units) whose inner keybed matches the real ratio.
 pub(super) fn piano_card_h_for_w_base(w_base: f32) -> f32 {
@@ -91,6 +97,7 @@ impl kwp {
             CardKind::Stage => self.stage_card,
             CardKind::Layout => self.layout_card,
             CardKind::Piano => self.piano_card,
+            CardKind::Staff => self.staff_card,
         }
     }
 
@@ -99,6 +106,7 @@ impl kwp {
             CardKind::Stage => &mut self.stage_card,
             CardKind::Layout => &mut self.layout_card,
             CardKind::Piano => &mut self.piano_card,
+            CardKind::Staff => &mut self.staff_card,
         }
     }
 
@@ -107,6 +115,7 @@ impl kwp {
             CardKind::Stage => self.show_stage,
             CardKind::Layout => self.show_layout,
             CardKind::Piano => self.show_piano,
+            CardKind::Staff => self.show_staff,
         }
     }
 
@@ -126,6 +135,10 @@ impl kwp {
             CardKind::Piano => {
                 self.show_piano = false;
                 crate::config::update(|c| c.show_piano = Some(false));
+            }
+            CardKind::Staff => {
+                self.show_staff = false;
+                crate::config::update(|c| c.show_staff = Some(false));
             }
         }
         self.card_window_dirty = false;
@@ -155,6 +168,12 @@ impl kwp {
                 self.show_piano = true;
                 if !was_visible {
                     crate::config::update(|c| c.show_piano = Some(true));
+                }
+            }
+            CardKind::Staff => {
+                self.show_staff = true;
+                if !was_visible {
+                    crate::config::update(|c| c.show_staff = Some(true));
                 }
             }
         }
@@ -239,10 +258,10 @@ impl kwp {
         s: f32,
         avail_w: f32,
         avail_h: f32,
-    ) -> [Option<CardGeom>; 3] {
+    ) -> [Option<CardGeom>; 4] {
         let avail_base = (avail_w / s).max(1.0);
         let canvas_base = (avail_h / s).max(1.0);
-        let mut out = [None; 3];
+        let mut out = [None; 4];
 
         // Stage.
         let mut stage_bottom = 0.0;
@@ -302,6 +321,29 @@ impl kwp {
             let y = self.piano_card.y.unwrap_or(def_y);
             out[CardKind::Piano.index()] = Some(CardGeom { x, y, w, h });
         }
+
+        // Staff notation: compact floating card, centered in the canvas by
+        // default so adding it never puts it off-screen.
+        if self.show_staff && self.staff_card.docked {
+            let staff_avail = if self.staff_card.w.is_some() {
+                avail_base
+            } else {
+                STAFF_DEFAULT_W.min(avail_base)
+            };
+            let (w, h) = self.card_dims_base(
+                &self.staff_card,
+                staff_avail,
+                STAFF_DEFAULT_H,
+                STAFF_MIN_W,
+                STAFF_MIN_H,
+                STAFF_MAX_H,
+            );
+            let def_x = ((canvas_base - w) * 0.5).max(0.0);
+            let def_y = ((canvas_base - h) * 0.5).max(0.0);
+            let x = self.staff_card.x.unwrap_or(def_x);
+            let y = self.staff_card.y.unwrap_or(def_y);
+            out[CardKind::Staff.index()] = Some(CardGeom { x, y, w, h });
+        }
         out
     }
 
@@ -313,6 +355,7 @@ impl kwp {
         let st = self.stage_card;
         let la = self.layout_card;
         let pi = self.piano_card;
+        let sf = self.staff_card;
         crate::config::update(|c| {
             c.stage_card_x = st.x;
             c.stage_card_y = st.y;
@@ -337,6 +380,14 @@ impl kwp {
             c.piano_card_aspect = pi.aspect;
             c.piano_aspect_lock = Some(pi.aspect_lock);
             c.piano_docked = Some(pi.docked);
+
+            c.staff_card_x = sf.x;
+            c.staff_card_y = sf.y;
+            c.staff_card_w = sf.w;
+            c.staff_card_h = sf.h;
+            c.staff_card_aspect = sf.aspect;
+            c.staff_aspect_lock = Some(sf.aspect_lock);
+            c.staff_docked = Some(sf.docked);
         });
     }
 
@@ -436,6 +487,10 @@ impl kwp {
                                 CardKind::Piano => {
                                     self.show_piano = on;
                                     crate::config::update(|c| c.show_piano = Some(on));
+                                }
+                                CardKind::Staff => {
+                                    self.show_staff = on;
+                                    crate::config::update(|c| c.show_staff = Some(on));
                                 }
                             }
                             self.card_window_open[kind.index()] = false;
@@ -690,16 +745,19 @@ impl kwp {
                     CardKind::Layout => LAYOUT_MIN_W,
                     CardKind::Piano if !lock => PIANO_MIN_W,
                     CardKind::Piano => 0.0, // handled below
+                    CardKind::Staff => STAFF_MIN_W,
                 };
                 let min_h = match kind {
                     CardKind::Stage => STAGE_MIN_H,
                     CardKind::Layout => LAYOUT_MIN_H,
                     CardKind::Piano => PIANO_MIN_H,
+                    CardKind::Staff => STAFF_MIN_H,
                 };
                 let max_h = match kind {
                     CardKind::Stage => STAGE_MAX_H,
                     CardKind::Layout => LAYOUT_MAX_H,
                     CardKind::Piano => PIANO_MAX_H,
+                    CardKind::Staff => STAFF_MAX_H,
                 };
                 let max_w_pos = if dir.left() {
                     start_geom.x + start_geom.w

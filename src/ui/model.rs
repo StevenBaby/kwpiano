@@ -76,16 +76,23 @@ pub(super) enum CardKind {
     Stage,
     Layout,
     Piano,
+    Staff,
 }
 
 impl CardKind {
-    pub(super) const ALL: [CardKind; 3] = [CardKind::Stage, CardKind::Layout, CardKind::Piano];
+    pub(super) const ALL: [CardKind; 4] = [
+        CardKind::Stage,
+        CardKind::Layout,
+        CardKind::Piano,
+        CardKind::Staff,
+    ];
 
     pub(super) fn key(self) -> &'static str {
         match self {
             Self::Stage => "stage",
             Self::Layout => "layout",
             Self::Piano => "piano",
+            Self::Staff => "staff",
         }
     }
 
@@ -94,6 +101,7 @@ impl CardKind {
             Self::Stage => 0,
             Self::Layout => 1,
             Self::Piano => 2,
+            Self::Staff => 3,
         }
     }
 }

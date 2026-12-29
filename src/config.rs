@@ -123,6 +123,9 @@ pub struct Config {
     /// Show the 88-key piano keyboard card at the bottom (default true).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_piano: Option<bool>,
+    /// Show the staff-notation card (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_staff: Option<bool>,
     /// Manual main-card sizes in UI base units (multiplied by UI scale).
     /// Width None = full content width; height None = default/automatic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -169,6 +172,20 @@ pub struct Config {
     pub piano_aspect_lock: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub piano_docked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff_card_w: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff_card_h: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff_card_x: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff_card_y: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff_card_aspect: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff_aspect_lock: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff_docked: Option<bool>,
     /// Show the native splash pre-window at startup (default true).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_splash: Option<bool>,

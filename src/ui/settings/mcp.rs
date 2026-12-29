@@ -341,10 +341,16 @@ impl kwp {
             crate::config::update(|c| c.show_piano = Some(on));
             crate::log::log(format!("piano visible: {on} (MCP)"));
         }
+        if let Some(on) = b("show_staff") {
+            self.show_staff = on;
+            crate::config::update(|c| c.show_staff = Some(on));
+            crate::log::log(format!("staff visible: {on} (MCP)"));
+        }
         for (key, kind) in [
             ("piano_aspect_lock", CardKind::Piano),
             ("stage_aspect_lock", CardKind::Stage),
             ("layout_aspect_lock", CardKind::Layout),
+            ("staff_aspect_lock", CardKind::Staff),
         ] {
             if let Some(on) = b(key) {
                 let st = self.card_state_mut(kind);

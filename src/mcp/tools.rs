@@ -922,7 +922,7 @@ pub(super) fn tool_defs() -> Value {
         },
         {
             "name": "settings_set",
-            "description": "Apply one or more settings live (applies to the UI/main thread and is persisted). Flat object or {\"patch\": {...}}. Keys: language, theme, dark, volume, reverb, sound_source, builtin_engine, preset, nocturne_preset, vst_path, vst_favorite, midi_input, midi_output, midi_input_channel, midi_output_channel, log_midi_in, log_midi_out, context_menu_terminal, auto_play_on_open, show_save_button, show_save_as_button, qwerty, block_system_hotkeys, background_play, show_splash, close_to_tray, show_tray_icon, allow_multiple_instances, sustain_blink, active_note_decay, active_chord_decay, show_log, graphics_quality, ui_scale, render_gpu, keyboard_layout, show_layout, keymap, piano_view, show_piano, show_stage, stage_aspect_lock, layout_aspect_lock, piano_aspect_lock, key_label_style, active_note_style, chord_display_style, key_signature, octave_left, octave_right, velocity_left, velocity_right, sustain_latch, engine_a4, engine_temperament, loop_playback, playback_speed, last_song_dir, audio_api, wasapi_mode, audio_device. See settings_get.options for allowed values.",
+            "description": "Apply one or more settings live (applies to the UI/main thread and is persisted). Flat object or {\"patch\": {...}}. Keys: language, theme, dark, volume, reverb, sound_source, builtin_engine, preset, nocturne_preset, vst_path, vst_favorite, midi_input, midi_output, midi_input_channel, midi_output_channel, log_midi_in, log_midi_out, context_menu_terminal, auto_play_on_open, show_save_button, show_save_as_button, qwerty, block_system_hotkeys, background_play, show_splash, close_to_tray, show_tray_icon, allow_multiple_instances, sustain_blink, active_note_decay, active_chord_decay, show_log, graphics_quality, ui_scale, render_gpu, keyboard_layout, show_layout, keymap, piano_view, show_piano, show_stage, show_staff, stage_aspect_lock, layout_aspect_lock, piano_aspect_lock, staff_aspect_lock, key_label_style, active_note_style, chord_display_style, key_signature, octave_left, octave_right, velocity_left, velocity_right, sustain_latch, engine_a4, engine_temperament, loop_playback, playback_speed, last_song_dir, audio_api, wasapi_mode, audio_device. See settings_get.options for allowed values.",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": true
@@ -1015,7 +1015,7 @@ pub(super) fn tool_defs() -> Value {
     if let Some(list) = defs.as_array_mut() {
         list.push(json!({
             "name": "cards_set",
-            "description": "Move, resize, add/close, dock/undock or toggle aspect lock per main card. Fields: {stage,layout,piano}_{w,h,x,y} (base UI units; x/y relative to main canvas; null resets that value), {stage,layout,piano}_docked (bool), {stage,layout,piano}_visible (bool), {stage,layout,piano}_aspect_lock (bool), or reset:true to reset sizes/positions. Width null = full width; height null = default/automatic. Queued to the UI thread and persisted.",
+            "description": "Move, resize, add/close, dock/undock or toggle aspect lock per main card (stage, layout, piano, staff). Fields: {card}_{w,h,x,y} (base UI units; x/y relative to main canvas; null resets that value), {card}_docked (bool), {card}_visible (bool), {card}_aspect_lock (bool), or reset:true to reset sizes/positions. Width null = full width; height null = default/automatic. Queued to the UI thread and persisted.",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": false,
@@ -1029,6 +1029,9 @@ pub(super) fn tool_defs() -> Value {
                     "piano_w": {"type": ["number", "null"]}, "piano_h": {"type": ["number", "null"]},
                     "piano_x": {"type": ["number", "null"]}, "piano_y": {"type": ["number", "null"]},
                     "piano_docked": {"type": "boolean"}, "piano_aspect_lock": {"type": "boolean"}, "piano_visible": {"type": "boolean"},
+                    "staff_w": {"type": ["number", "null"]}, "staff_h": {"type": ["number", "null"]},
+                    "staff_x": {"type": ["number", "null"]}, "staff_y": {"type": ["number", "null"]},
+                    "staff_docked": {"type": "boolean"}, "staff_aspect_lock": {"type": "boolean"}, "staff_visible": {"type": "boolean"},
                     "reset": {"type": "boolean"}
                 }
             }
@@ -1090,12 +1093,14 @@ const SETTINGS_KEYS: &[&str] = &[
     "keyboard_layout",
     "show_stage",
     "show_layout",
+    "show_piano",
+    "show_staff",
     "keymap",
     "piano_view",
-    "show_piano",
     "stage_aspect_lock",
     "layout_aspect_lock",
     "piano_aspect_lock",
+    "staff_aspect_lock",
     "key_label_style",
     "active_note_style",
     "chord_display_style",
@@ -1470,11 +1475,13 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
                     "stage": {"x": cfg.stage_card_x, "y": cfg.stage_card_y, "width": cfg.stage_card_w, "height": cfg.stage_card_h, "aspect_lock": cfg.stage_aspect_lock.unwrap_or(true), "docked": cfg.stage_docked.unwrap_or(true), "visible": cfg.show_stage.unwrap_or(true)},
                     "layout": {"x": cfg.layout_card_x, "y": cfg.layout_card_y, "width": cfg.layout_card_w, "height": cfg.layout_card_h, "aspect_lock": cfg.layout_aspect_lock.unwrap_or(true), "docked": cfg.layout_docked.unwrap_or(true), "visible": cfg.show_layout.unwrap_or(true)},
                     "piano": {"x": cfg.piano_card_x, "y": cfg.piano_card_y, "width": cfg.piano_card_w, "height": cfg.piano_card_h, "aspect_lock": cfg.piano_aspect_lock.unwrap_or(true), "docked": cfg.piano_docked.unwrap_or(true), "visible": cfg.show_piano.unwrap_or(true)},
+                    "staff": {"x": cfg.staff_card_x, "y": cfg.staff_card_y, "width": cfg.staff_card_w, "height": cfg.staff_card_h, "aspect_lock": cfg.staff_aspect_lock.unwrap_or(true), "docked": cfg.staff_docked.unwrap_or(true), "visible": cfg.show_staff.unwrap_or(true)},
                 },
                 "current": {
                     "stage": {"width": sc.get("stage_card_w").cloned().unwrap_or(Value::Null), "height": sc.get("stage_h").cloned().unwrap_or(Value::Null)},
                     "layout": {"width": sc.get("layout_card_w").cloned().unwrap_or(Value::Null), "height": sc.get("layout_card_h").cloned().unwrap_or(Value::Null)},
                     "piano": {"width": sc.get("piano_card_w").cloned().unwrap_or(Value::Null), "height": sc.get("piano_card_h").cloned().unwrap_or(Value::Null)},
+                    "staff": {"width": sc.get("staff_card_w").cloned().unwrap_or(Value::Null), "height": sc.get("staff_card_h").cloned().unwrap_or(Value::Null)},
                 }
             })
         }
@@ -1482,7 +1489,8 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
             let mut patch = serde_json::Map::new();
             let num_keys = [
                 "stage_w", "stage_h", "stage_x", "stage_y", "layout_w", "layout_h", "layout_x",
-                "layout_y", "piano_w", "piano_h", "piano_x", "piano_y",
+                "layout_y", "piano_w", "piano_h", "piano_x", "piano_y", "staff_w", "staff_h",
+                "staff_x", "staff_y",
             ];
             let bool_keys = [
                 "stage_docked",
@@ -1494,6 +1502,9 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
                 "piano_docked",
                 "piano_aspect_lock",
                 "piano_visible",
+                "staff_docked",
+                "staff_aspect_lock",
+                "staff_visible",
             ];
             for key in num_keys {
                 if let Some(v) = args.get(key) {

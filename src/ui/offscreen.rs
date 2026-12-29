@@ -668,15 +668,19 @@ impl kwp {
                                 CardKind::Stage => self.paint_stage(ui, s, &snap, dt, rect),
                                 CardKind::Layout => self.paint_layout(ui, s, rect),
                                 CardKind::Piano => self.paint_piano(ui, s, &snap, rect),
+                                CardKind::Staff => self.paint_staff_card(ui, s, &snap, rect),
                             }
                             self.card_resize_handles(ui, rect, s, kind, geom, canvas_base);
                             if self.perf_log {
                                 let slot = match kind {
-                                    CardKind::Stage => 2,
-                                    CardKind::Layout => 3,
-                                    CardKind::Piano => 4,
+                                    CardKind::Stage => Some(2),
+                                    CardKind::Layout => Some(3),
+                                    CardKind::Piano => Some(4),
+                                    CardKind::Staff => None,
                                 };
-                                self.perf_acc[slot] += t_card.elapsed().as_secs_f64() * 1000.0;
+                                if let Some(slot) = slot {
+                                    self.perf_acc[slot] += t_card.elapsed().as_secs_f64() * 1000.0;
+                                }
                             }
                         }
 

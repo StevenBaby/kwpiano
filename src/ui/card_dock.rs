@@ -1,4 +1,7 @@
-use super::card_resize::{piano_card_h_for_w_base, piano_card_w_for_h_base};
+use super::card_resize::{
+    STAFF_DEFAULT_H, STAFF_DEFAULT_W, STAFF_MAX_H, STAFF_MIN_H, STAFF_MIN_W,
+    piano_card_h_for_w_base, piano_card_w_for_h_base,
+};
 use super::*;
 
 impl kwp {
@@ -8,6 +11,7 @@ impl kwp {
             CardKind::Stage => self.lang.pick("演奏卡片", "Performance card"),
             CardKind::Layout => self.lang.pick("电脑键盘布局", "Keyboard layout"),
             CardKind::Piano => self.lang.pick("钢琴键盘", "Piano keyboard"),
+            CardKind::Staff => self.lang.pick("五线谱", "Staff notation"),
         }
     }
 
@@ -50,6 +54,21 @@ impl kwp {
                 LAYOUT_MAX_H,
             ),
             CardKind::Piano => self.piano_dims_base(avail),
+            CardKind::Staff => {
+                let staff_avail = if self.staff_card.w.is_some() {
+                    4000.0
+                } else {
+                    STAFF_DEFAULT_W.min(1208.0)
+                };
+                self.card_dims_base(
+                    &self.staff_card,
+                    staff_avail,
+                    STAFF_DEFAULT_H,
+                    STAFF_MIN_W,
+                    STAFF_MIN_H,
+                    STAFF_MAX_H,
+                )
+            }
         }
     }
 
@@ -58,6 +77,7 @@ impl kwp {
             CardKind::Stage => egui::ViewportId::from_hash_of("kwpiano-card-stage"),
             CardKind::Layout => egui::ViewportId::from_hash_of("kwpiano-card-layout"),
             CardKind::Piano => egui::ViewportId::from_hash_of("kwpiano-card-piano"),
+            CardKind::Staff => egui::ViewportId::from_hash_of("kwpiano-card-staff"),
         }
     }
 
@@ -221,6 +241,7 @@ impl kwp {
                     CardKind::Stage => (STAGE_MIN_W, STAGE_MIN_H, STAGE_MAX_H),
                     CardKind::Layout => (LAYOUT_MIN_W, LAYOUT_MIN_H, LAYOUT_MAX_H),
                     CardKind::Piano => unreachable!(),
+                    CardKind::Staff => (STAFF_MIN_W, STAFF_MIN_H, STAFF_MAX_H),
                 };
                 if use_w {
                     out_w = new_w.clamp(min_w, max_w_for_card(kind));
@@ -280,6 +301,7 @@ impl kwp {
             CardKind::Stage => self.paint_stage(ui, s, &snap, 1.0 / 60.0, full),
             CardKind::Layout => self.paint_layout(ui, s, full),
             CardKind::Piano => self.paint_piano(ui, s, &snap, full),
+            CardKind::Staff => self.paint_staff_card(ui, s, &snap, full),
         }
 
         // Top strip: drag moves the OS window; right-click opens the card menu.
@@ -325,6 +347,7 @@ impl kwp {
                 CardKind::Stage => (STAGE_MIN_W, STAGE_MIN_H),
                 CardKind::Layout => (LAYOUT_MIN_W, LAYOUT_MIN_H),
                 CardKind::Piano => (PIANO_MIN_W, PIANO_MIN_H),
+                CardKind::Staff => (STAFF_MIN_W, STAFF_MIN_H),
             };
             let mut builder = egui::ViewportBuilder::default()
                 .with_title(title)
@@ -360,5 +383,6 @@ fn max_w_for_card(kind: CardKind) -> f32 {
         CardKind::Stage => 4000.0,
         CardKind::Layout => 4000.0,
         CardKind::Piano => 4000.0,
+        CardKind::Staff => 4000.0,
     }
 }

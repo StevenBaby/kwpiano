@@ -27,6 +27,7 @@ mod piano_model_ui;
 mod prelude;
 mod settings;
 mod song_menu;
+mod staff_card;
 mod stage;
 mod state;
 #[cfg(test)]
@@ -193,18 +194,21 @@ pub struct kwp {
     show_layout: bool,
     /// 88-key piano keyboard card at the bottom (on by default).
     show_piano: bool,
+    /// Staff-notation card (on by default, floating card in the free canvas).
+    show_staff: bool,
     /// User-resizable main card geometry/docking state.
     stage_card: CardState,
     layout_card: CardState,
     piano_card: CardState,
+    staff_card: CardState,
     /// Z-order of the main cards (last = topmost).
-    card_order: [CardKind; 3],
+    card_order: [CardKind; 4],
     /// Screen-space rects of cards currently docked in the main canvas.
-    card_rects: [Rect; 3],
+    card_rects: [Rect; 4],
     /// Last main-canvas size in points (origin below the header).
     last_canvas_size: Vec2,
     /// Whether each undocked card's OS viewport has been opened/centered.
-    card_window_open: [bool; 3],
+    card_window_open: [bool; 4],
     /// Last snapshot for painting undocked card viewports.
     card_window_snap: crate::synth::StatusSnapshot,
     /// Debounced config save after native card-window resizes.
@@ -902,6 +906,7 @@ impl kwp {
             show_stage: cfg.show_stage.unwrap_or(true),
             show_layout: cfg.show_layout.unwrap_or(true),
             show_piano: cfg.show_piano.unwrap_or(true),
+            show_staff: cfg.show_staff.unwrap_or(true),
             stage_card: CardState {
                 x: cfg.stage_card_x,
                 y: cfg.stage_card_y,
@@ -929,10 +934,24 @@ impl kwp {
                 aspect_lock: cfg.piano_aspect_lock.unwrap_or(true),
                 docked: cfg.piano_docked.unwrap_or(true),
             },
-            card_order: [CardKind::Stage, CardKind::Layout, CardKind::Piano],
-            card_rects: [Rect::NOTHING; 3],
+            staff_card: CardState {
+                x: cfg.staff_card_x,
+                y: cfg.staff_card_y,
+                w: cfg.staff_card_w,
+                h: cfg.staff_card_h,
+                aspect: cfg.staff_card_aspect,
+                aspect_lock: cfg.staff_aspect_lock.unwrap_or(true),
+                docked: cfg.staff_docked.unwrap_or(true),
+            },
+            card_order: [
+                CardKind::Stage,
+                CardKind::Layout,
+                CardKind::Piano,
+                CardKind::Staff,
+            ],
+            card_rects: [Rect::NOTHING; 4],
             last_canvas_size: Vec2::ZERO,
-            card_window_open: [false; 3],
+            card_window_open: [false; 4],
             card_window_snap: crate::synth::StatusSnapshot::default(),
             card_window_dirty: false,
             card_window_save_at: None,

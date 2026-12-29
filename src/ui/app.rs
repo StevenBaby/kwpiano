@@ -98,6 +98,10 @@ impl eframe::App for kwp {
                         "kwpiano-card-piano",
                         !self.piano_card.docked && self.show_piano,
                     ),
+                    (
+                        "kwpiano-card-staff",
+                        !self.staff_card.docked && self.show_staff,
+                    ),
                 ] {
                     if open {
                         let vid = egui::ViewportId::from_hash_of(id);
@@ -1147,6 +1151,7 @@ impl kwp {
             "kwpiano-card-stage",
             "kwpiano-card-layout",
             "kwpiano-card-piano",
+            "kwpiano-card-staff",
         ] {
             ctx.send_viewport_cmd_to(
                 egui::ViewportId::from_hash_of(id),
