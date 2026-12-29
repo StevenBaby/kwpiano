@@ -303,6 +303,8 @@ impl kwp {
                                     window_logical: (win_w, win_h),
                                     voice_timeline,
                                     render_device,
+                                    wait_frames: 3,
+                                    last_viewport: None,
                                 });
                                 d.progress = 0.88;
                                 d.status = self

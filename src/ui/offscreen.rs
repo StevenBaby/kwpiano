@@ -46,6 +46,20 @@ impl OffscreenRenderer {
         });
         let ppp = width as f32 / logical_w.max(320.0);
         let logical_h = height as f32 / ppp;
+        // egui applies pixels_per_point on the next pass; run one empty
+        // warm-up pass so the very first rendered frame uses the right scale
+        // (otherwise frame 0 comes out at the default zoom / smaller layout).
+        ctx.set_pixels_per_point(ppp);
+        let warmup = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(logical_w, logical_h),
+            )),
+            time: Some(0.0),
+            focused: true,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(warmup, |_ui| {});
         let painter = egui_glow::Painter::new(gl.clone(), "", None, true)
             .map_err(|e| format!("offscreen painter: {e}"))?;
         let (tex, fbo) = unsafe {
@@ -213,6 +227,19 @@ impl WgpuOffscreenRenderer {
         });
         let ppp = width as f32 / logical_w.max(320.0);
         let logical_h = height as f32 / ppp;
+        // Apply pixels_per_point before the first real frame (egui defers the
+        // zoom change to the next pass).
+        ctx.set_pixels_per_point(ppp);
+        let warmup = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(logical_w, logical_h),
+            )),
+            time: Some(0.0),
+            focused: true,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(warmup, |_ui| {});
         let renderer = eframe::egui_wgpu::Renderer::new(
             &device,
             eframe::wgpu::TextureFormat::Rgba8Unorm,

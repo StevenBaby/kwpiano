@@ -525,6 +525,9 @@ pub(super) struct OfflineVideoRender {
     pub(super) window_logical: (f32, f32),
     pub(super) voice_timeline: std::sync::Arc<std::sync::Mutex<crate::export::VoiceTimeline>>,
     pub(super) render_device: Option<crate::export::ExportRenderDevice>,
+    /// Wait for the main window viewport to settle before rendering frame 0.
+    pub(super) wait_frames: u8,
+    pub(super) last_viewport: Option<(f32, f32)>,
 }
 
 /// Fade-out state of one chord chip slot (-2 all merged, -1 MIDI, 0 left, 1 right).

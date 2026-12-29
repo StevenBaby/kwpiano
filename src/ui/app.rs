@@ -177,12 +177,41 @@ impl eframe::App for kwp {
                     }
                 });
             self.export_dialog_window(&ctx);
+            // Wait for the main window to finish resizing / maximizing and its
+            // viewport size to settle before rendering frame 0, otherwise the
+            // first video frame uses stale logical dimensions.
+            let (vw, vh) = ctx.input(|i| {
+                i.viewport()
+                    .inner_rect
+                    .map(|r| (r.width(), r.height()))
+                    .unwrap_or((0.0, 0.0))
+            });
+            if let Some(ov) = self.offline_video.as_mut()
+                && ov.next_frame == 0
+            {
+                if self.pending_fit || vw < 1.0 || vh < 1.0 {
+                    ov.wait_frames = 3;
+                    ov.last_viewport = None;
+                } else if ov.last_viewport != Some((vw, vh)) {
+                    ov.last_viewport = Some((vw, vh));
+                    ov.wait_frames = 3;
+                } else if ov.wait_frames > 0 {
+                    ov.wait_frames -= 1;
+                }
+                if ov.wait_frames == 0 {
+                    ov.window_logical = (vw, vh);
+                }
+            }
+            let ready = self
+                .offline_video
+                .as_ref()
+                .is_some_and(|ov| ov.next_frame > 0 || ov.wait_frames == 0);
             let offload = self.offline_video.as_ref().and_then(|ov| {
                 ov.render_device
                     .as_ref()
                     .map(|rd| (rd.device.clone(), rd.queue.clone()))
             });
-            if self.offline_video.is_some() {
+            if ready {
                 if let Some((device, queue)) = offload {
                     self.run_offscreen_batch_wgpu(&ctx, device, queue);
                 } else if let Some(rs) = frame.wgpu_render_state() {
