@@ -32,6 +32,7 @@ struct OfflineState {
     last_seq: u32,
     snap: StatusSnapshot,
     live_keys: Option<crate::keys::LiveKeySnapshot>,
+    is_midi_song: bool,
 }
 
 impl OfflineState {
@@ -40,6 +41,7 @@ impl OfflineState {
         duration_ms: f64,
         speed: f32,
         live_keys: Option<crate::keys::LiveKeySnapshot>,
+        is_midi_song: bool,
     ) -> Self {
         Self {
             events,
@@ -57,6 +59,7 @@ impl OfflineState {
             last_seq: 0,
             snap: StatusSnapshot::default(),
             live_keys,
+            is_midi_song,
         }
     }
 
@@ -141,22 +144,33 @@ impl OfflineState {
 
     fn apply_event(&mut self, action: &PlayAction, time_ms: f64) {
         match action {
-            PlayAction::Midi { msg, channel } => match *msg {
-                SynthMsg::NoteOn { note, vel } => {
-                    if vel > 0 {
-                        self.note_on(note, vel, *channel);
-                    } else {
-                        self.note_off(note, *channel);
+            PlayAction::Midi { msg, channel } => {
+                let msg = if self.is_midi_song {
+                    let delta = crate::song::midi_output_transpose(self.live_keys.as_ref());
+                    match crate::song::transpose_midi_export_msg(*msg, delta) {
+                        Some(m) => m,
+                        None => return,
                     }
+                } else {
+                    *msg
+                };
+                match msg {
+                    SynthMsg::NoteOn { note, vel } => {
+                        if vel > 0 {
+                            self.note_on(note, vel, *channel);
+                        } else {
+                            self.note_off(note, *channel);
+                        }
+                    }
+                    SynthMsg::NoteOff { note } => self.note_off(note, *channel),
+                    SynthMsg::Sustain(on) => self.set_sustain(on),
+                    SynthMsg::SustainLevel(level) => self.set_sustain(level >= 0.5),
+                    SynthMsg::ControlChange { cc: 64, val } => self.set_sustain(val >= 64),
+                    SynthMsg::PitchBend(semis) => self.bend = semis,
+                    SynthMsg::AllNotesOff | SynthMsg::AllSoundOff => self.clear_notes(),
+                    _ => {}
                 }
-                SynthMsg::NoteOff { note } => self.note_off(note, *channel),
-                SynthMsg::Sustain(on) => self.set_sustain(on),
-                SynthMsg::SustainLevel(level) => self.set_sustain(level >= 0.5),
-                SynthMsg::ControlChange { cc: 64, val } => self.set_sustain(val >= 64),
-                SynthMsg::PitchBend(semis) => self.bend = semis,
-                SynthMsg::AllNotesOff | SynthMsg::AllSoundOff => self.clear_notes(),
-                _ => {}
-            },
+            }
             PlayAction::FpmKey {
                 vk,
                 down,
@@ -288,7 +302,14 @@ pub fn begin_offline_playback(
     crate::synth::channel_notes::all_notes_off();
     shared.send_playback(SynthMsg::SustainLevel(0.0));
     shared.send_playback(SynthMsg::AllNotesOff);
-    let state = OfflineState::new(compiled.events, duration_ms, playback_speed, live_keys);
+    let is_midi_song = compiled.format == crate::song::SongFormat::Midi;
+    let state = OfflineState::new(
+        compiled.events,
+        duration_ms,
+        playback_speed,
+        live_keys,
+        is_midi_song,
+    );
     if let Ok(mut g) = offline_lock().lock() {
         *g = Some(state);
     }

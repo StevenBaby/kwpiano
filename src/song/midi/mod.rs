@@ -10,6 +10,7 @@ mod tempo;
 #[cfg(test)]
 mod tests;
 mod track;
+mod write;
 
 use super::{CompiledSong, MidiInfo, PlayAction, PlayEvent, SongFormat, SongMeta};
 use crate::synth::SynthMsg;
@@ -164,6 +165,8 @@ fn parse_midi_bytes(data: &[u8], fallback_title: &str) -> Result<CompiledSong, S
         time_sig,
         tempo_bpm,
         key_sig: key_sig_name,
+        key_fifths: key_sig.map(|(sf, _)| sf),
+        key_minor: key_sig.is_some_and(|(_, minor)| minor),
         tracks: track_count,
         ppqn,
     });
@@ -184,17 +187,144 @@ fn parse_midi_bytes(data: &[u8], fallback_title: &str) -> Result<CompiledSong, S
     })
 }
 
-fn midi_key_name(sf: i8, minor: bool) -> String {
-    // sf is the number of sharps (+) / flats (-) in the key signature.
-    const MAJOR: [&str; 15] = [
-        "Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#",
-    ];
-    const MINOR: [&str; 15] = [
-        "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#", "G#", "D#", "A#",
-    ];
+/// Key root names (Cb..C# / Ab..A#) indexed by key-signature fifths (-7..=7).
+const MIDI_MAJOR_KEYS: [&str; 15] = [
+    "Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#",
+];
+const MIDI_MINOR_KEYS: [&str; 15] = [
+    "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#", "G#", "D#", "A#",
+];
+
+/// Root note name for a key signature, e.g. (1, false) -> "G", (1, true) -> "E".
+pub fn midi_key_root(sf: i8, minor: bool) -> &'static str {
     let idx = ((sf as i32) + 7).clamp(0, 14) as usize;
-    let name = if minor { MINOR[idx] } else { MAJOR[idx] };
+    if minor {
+        MIDI_MINOR_KEYS[idx]
+    } else {
+        MIDI_MAJOR_KEYS[idx]
+    }
+}
+
+/// Pitch class (0 = C .. 11 = B) of a key signature's tonic/root.
+pub fn midi_key_root_pc(sf: i8, minor: bool) -> i32 {
+    let major = (sf as i32 * 7).rem_euclid(12);
+    if minor {
+        (major - 3).rem_euclid(12)
+    } else {
+        major
+    }
+}
+
+/// Kwpiano live keyboard key code (footer `1=…`) for a key signature's root
+/// (major or minor tonic). Enharmonic minor roots map to available key names.
+pub fn midi_key_root_key_code(sf: i8, minor: bool) -> i32 {
+    match midi_key_root(sf, minor) {
+        "C" => 0,
+        "Db" => 1,
+        "D" => 2,
+        "Eb" | "D#" => 3,
+        "E" => 4,
+        "F" => 5,
+        "F#" => 6,
+        "G" => 7,
+        "Ab" | "G#" => 8,
+        "A" => 9,
+        "Bb" | "A#" => 10,
+        "B" => 11,
+        "C#" => 12,
+        "Cb" => 13,
+        "Gb" => 14,
+        _ => 0,
+    }
+}
+
+/// Find a key signature with the given root pitch class and mode. Multiple
+/// enharmonic spellings are resolved by choosing the fifths closest to
+/// `prefer`.
+pub fn midi_key_fifths_for_pc(pc: i32, minor: bool, prefer: Option<i8>) -> Option<i8> {
+    let pc = pc.rem_euclid(12);
+    let target = prefer.unwrap_or(0) as i32;
+    (-7i8..=7)
+        .filter(|sf| midi_key_root_pc(*sf, minor) == pc)
+        .min_by_key(|sf| ((*sf as i32) - target).abs())
+}
+
+/// Signed semitone offset (nearest interval) when changing the tonic/root
+/// between two key signatures. Mode-only changes keep the same root and give 0.
+#[cfg(test)]
+pub fn midi_key_root_delta(old: Option<(i8, bool)>, new: Option<(i8, bool)>) -> i32 {
+    let (Some((old_sf, old_minor)), Some((new_sf, new_minor))) = (old, new) else {
+        return 0;
+    };
+    let mut delta =
+        (midi_key_root_pc(new_sf, new_minor) - midi_key_root_pc(old_sf, old_minor)).rem_euclid(12);
+    if delta > 6 {
+        delta -= 12;
+    }
+    delta
+}
+
+/// Name of a MIDI key signature from fifths + major/minor flag.
+pub fn midi_key_name(sf: i8, minor: bool) -> String {
+    // sf is the number of sharps (+) / flats (-) in the key signature.
+    let name = midi_key_root(sf, minor);
     format!("{name} {}", if minor { "minor" } else { "major" })
+}
+
+/// Parse midi_key_name output back into `(fifths, minor)`. Accepts
+/// case-insensitive names such as "G major", "e minor" or "F# major".
+pub fn parse_midi_key_name(raw: &str) -> Option<(i8, bool)> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    let (root, minor) = if let Some(rest) = lower.strip_suffix("major") {
+        (rest.trim(), false)
+    } else if let Some(rest) = lower.strip_suffix("minor") {
+        (rest.trim(), true)
+    } else if let Some(rest) = lower.strip_suffix('大') {
+        (rest.trim(), false)
+    } else if let Some(rest) = lower.strip_suffix('小') {
+        (rest.trim(), true)
+    } else {
+        (lower.as_str(), false)
+    };
+    let table = if minor {
+        MIDI_MINOR_KEYS
+    } else {
+        MIDI_MAJOR_KEYS
+    };
+    table
+        .iter()
+        .position(|name| name.eq_ignore_ascii_case(root))
+        .map(|idx| ((idx as i32 - 7) as i8, minor))
+}
+
+/// Write updated metadata/tempo-map back to an SMF `.mid` file in place.
+/// `transpose` shifts all channel note events by signed semitones.
+pub fn save_midi_meta(
+    path: &Path,
+    title: &str,
+    info: &MidiInfo,
+    transpose: i32,
+) -> Result<(), String> {
+    let data = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let out = write::rewrite_midi_meta(&data, title, info, transpose)?;
+    std::fs::write(path, out).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// Write a MIDI file with updated metadata/tempo-map to a new path.
+pub fn save_midi_meta_as(
+    old_path: &Path,
+    new_path: &Path,
+    title: &str,
+    info: &MidiInfo,
+    transpose: i32,
+) -> Result<(), String> {
+    let data = std::fs::read(old_path).map_err(|e| format!("read {}: {e}", old_path.display()))?;
+    let out = write::rewrite_midi_meta(&data, title, info, transpose)?;
+    std::fs::write(new_path, out).map_err(|e| format!("write {}: {e}", new_path.display()))
 }
 
 /// Decode and compile a Standard MIDI File for playback.

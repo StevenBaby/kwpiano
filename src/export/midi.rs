@@ -28,6 +28,7 @@ pub(super) fn write_midi_export(s: &ExportSettings) -> Result<(), String> {
     };
     let mut evs: Vec<(u64, usize, u8, u8, u8)> = Vec::new();
     let mut snap = s.live_keys.clone();
+    let is_midi = compiled.format == crate::song::SongFormat::Midi;
     for (order, e) in compiled.events.iter().enumerate() {
         let tick = ms_to_tick(e.time_ms);
         match &e.action {
@@ -76,7 +77,16 @@ pub(super) fn write_midi_export(s: &ExportSettings) -> Result<(), String> {
             continue;
         };
         let ch: u8 = if *channel == 1 { 1 } else { 0 };
-        match *msg {
+        let msg = if is_midi {
+            let delta = crate::song::midi_output_transpose(snap.as_ref());
+            match crate::song::transpose_midi_export_msg(*msg, delta) {
+                Some(m) => m,
+                None => continue,
+            }
+        } else {
+            *msg
+        };
+        match msg {
             SynthMsg::NoteOn { note, vel } => {
                 if vel > 0 {
                     evs.push((tick, order, 0x90 | ch, note & 0x7f, vel & 0x7f));

@@ -19,12 +19,20 @@ fn export_audio_events(
     speed: f64,
 ) -> Vec<(f64, SynthMsg, i8)> {
     let mut snap = s.live_keys.clone();
+    let is_midi = compiled.format == crate::song::SongFormat::Midi;
     let mut events = Vec::new();
     for e in &compiled.events {
         let t = e.time_ms / speed;
         match &e.action {
             crate::song::PlayAction::Midi { msg, channel } => {
-                events.push((t, *msg, *channel));
+                if is_midi {
+                    let delta = crate::song::midi_output_transpose(snap.as_ref());
+                    if let Some(m) = crate::song::transpose_midi_export_msg(*msg, delta) {
+                        events.push((t, m, *channel));
+                    }
+                } else {
+                    events.push((t, *msg, *channel));
+                }
             }
             crate::song::PlayAction::FpmKey {
                 vk,

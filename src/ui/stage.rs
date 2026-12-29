@@ -651,7 +651,11 @@ impl kwp {
                 }
                 s
             } else {
-                midi_info_summary(pr.midi_info.as_ref(), self.lang)
+                let mut s = midi_info_summary(pr.midi_info.as_ref(), self.lang);
+                if pr.meta_dirty && !s.is_empty() {
+                    s.push_str(" *");
+                }
+                s
             };
             if !summary.is_empty() {
                 let avail = (mr - (info_x + 8.0 * s)).max(0.0);
@@ -683,28 +687,39 @@ impl kwp {
             let resp = ui
                 .interact(
                     hit,
-                    egui::Id::unique("kwpiano-stage-fpm-meta"),
+                    egui::Id::unique("kwpiano-stage-song-meta"),
                     Sense::click(),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(self.lang.pick(
-                    "双击编辑 FPM 文件信息（标题、作者、乐器、备注）；修改后用走带栏的保存按钮写入文件",
-                    "Double-click to edit FPM file info (title, author, instrument, comment); use the Save button in the transport bar to write the file",
-                ));
-            if resp.double_clicked() {
-                self.song_meta_editor = Some(SongMetaEditor {
-                    title: if pr.meta.title.trim().is_empty() {
-                        pr.title.clone()
-                    } else {
-                        pr.meta.title.clone()
-                    },
-                    author: pr.meta.author.clone(),
-                    comment: pr.meta.comment.clone(),
-                    instrument: pr.meta.instrument.clone(),
+                .on_hover_text(if pr.is_fpm {
+                    self.lang.pick(
+                        "双击编辑 FPM 文件信息（标题、作者、乐器、备注）；修改后用走带栏的保存按钮写入文件",
+                        "Double-click to edit FPM file info (title, author, instrument, comment); use the Save button in the transport bar to write the file",
+                    )
+                } else {
+                    self.lang.pick(
+                        "双击编辑 MIDI 文件信息（标题、调号、速度、拍号）；改 Key 会同步底部 1=… 与钢琴键并移调播放/导出，大调/小调只是标注；用走带栏的保存按钮写入文件",
+                        "Double-click to edit MIDI info (title, key signature, tempo, time signature). Changing Key syncs the footer 1=… / piano keys and transposes playback/export; major/minor is metadata only. Use the Save button in the transport bar to write the file",
+                    )
                 });
-                self.center_song_meta = true;
-                self.song_meta_rev = crate::song::meta_revision();
-                crate::log::log("song: opened fpm metadata editor");
+            if resp.double_clicked() {
+                if pr.is_fpm {
+                    self.song_meta_editor = Some(SongMetaEditor {
+                        title: if pr.meta.title.trim().is_empty() {
+                            pr.title.clone()
+                        } else {
+                            pr.meta.title.clone()
+                        },
+                        author: pr.meta.author.clone(),
+                        comment: pr.meta.comment.clone(),
+                        instrument: pr.meta.instrument.clone(),
+                    });
+                    self.center_song_meta = true;
+                    self.song_meta_rev = crate::song::meta_revision();
+                    crate::log::log("song: opened fpm metadata editor");
+                } else {
+                    self.open_midi_info_window();
+                }
             }
         }
         let time_col = if preview.is_some() { accent } else { pal.dim };
@@ -1086,6 +1101,9 @@ fn midi_info_summary(info: Option<&crate::song::MidiInfo>, lang: UiLang) -> Stri
         return String::new();
     };
     let mut parts: Vec<String> = Vec::new();
+    if let Some(key) = info.key_sig.as_ref().filter(|s| !s.trim().is_empty()) {
+        parts.push(key.trim().to_string());
+    }
     if let Some((num, den)) = info.time_sig {
         parts.push(format!("{num}/{den}"));
     }

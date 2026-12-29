@@ -25,6 +25,7 @@ fn remember_song_dir(path: &Path) {
 
 impl kwp {
     pub(super) fn sync_live_key_snapshot(&self) {
+        crate::song::set_ui_key_sig_code(self.kbd.key_sig());
         let snapshot = crate::keys::LiveKeySnapshot::build(
             &self.keymap,
             self.kbd.key_sig(),
@@ -39,6 +40,22 @@ impl kwp {
     /// live keyboard state. Called whenever a song is opened/started so
     /// reopening the file overwrites any live edits made during playback.
     pub(super) fn apply_song_initial_keyboard(&mut self, path: &Path) {
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"))
+        {
+            if let Some(code) = crate::song::midi_initial_key_code(path)
+                && self.kbd.set_key_sig(code)
+            {
+                crate::log::log(format!(
+                    "song: applied MIDI key signature root (key {})",
+                    key_name(code)
+                ));
+            }
+            self.sync_live_key_snapshot();
+            return;
+        }
         let Some(init) = crate::song::fpm_initial_keyboard(path) else {
             return;
         };
@@ -189,17 +206,26 @@ impl kwp {
     }
 
     pub(super) fn song_save_meta_as(&mut self) {
-        let Some((old_path, _meta)) = crate::song::fpm_meta_state() else {
-            crate::log::log("song: save as failed: no .fpm loaded");
+        let Some((old_path, _, _)) = crate::song::last_song() else {
+            crate::log::log("song: save as failed: no song loaded");
             return;
         };
+        let is_midi = old_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"));
+        let (filter_name, ext) = if is_midi {
+            ("MIDI Song", "mid")
+        } else {
+            ("FreePiano Song", "fpm")
+        };
         let mut dlg = rfd::FileDialog::new()
-            .add_filter("FreePiano Song", &["fpm"])
+            .add_filter(filter_name, &[ext])
             .set_file_name(
                 old_path
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .unwrap_or("song.fpm"),
+                    .unwrap_or(if is_midi { "song.mid" } else { "song.fpm" }),
             );
         if let Some(parent) = old_path.parent() {
             dlg = dlg.set_directory(parent);
@@ -208,10 +234,10 @@ impl kwp {
             return;
         };
         if path.extension().is_none() {
-            path.set_extension("fpm");
+            path.set_extension(ext);
         }
         if let Err(e) = crate::song::save_song_meta_as(&path) {
-            crate::log::log(format!("song: save fpm as failed: {e}"));
+            crate::log::log(format!("song: save as failed: {e}"));
         }
     }
 

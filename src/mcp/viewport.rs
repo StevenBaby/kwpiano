@@ -28,6 +28,7 @@ pub(super) fn viewport_id_for(window: &str) -> Option<eframe::egui::ViewportId> 
         "export" => Some(ViewportId::from_hash_of("kwpiano-export-dialog")),
         "vst" => Some(ViewportId::from_hash_of("kwpiano-vst")),
         "song" | "song-meta" => Some(ViewportId::from_hash_of("kwpiano-song-meta")),
+        "midi-info" | "midi" => Some(ViewportId::from_hash_of("kwpiano-midi-info")),
         "prelude" => Some(ViewportId::from_hash_of("Prelude")),
         "nocturne" => Some(ViewportId::from_hash_of("Nocturne")),
         _ => None,
@@ -42,6 +43,7 @@ pub(super) fn viewport_is_open(name: &str) -> bool {
     let key = match name {
         "terminal" => "log",
         "song" => "song-meta",
+        "midi" => "midi-info",
         other => other,
     };
     PUBLISHED_VIEWPORTS
@@ -170,6 +172,7 @@ pub(super) fn viewport_info() -> Value {
         ("log", ViewportId::from_hash_of("kwpiano-log")),
         ("export", ViewportId::from_hash_of("kwpiano-export-dialog")),
         ("vst", ViewportId::from_hash_of("kwpiano-vst")),
+        ("midi-info", ViewportId::from_hash_of("kwpiano-midi-info")),
         ("prelude", ViewportId::from_hash_of("Prelude")),
         ("nocturne", ViewportId::from_hash_of("Nocturne")),
     ];
@@ -220,7 +223,7 @@ pub(super) fn push_ui_request(window: &str, open: bool) -> Value {
         return json!({"error": "egui context not set"});
     }
     let Some(kind) = WindowKind::parse(window) else {
-        return json!({"error": format!("unknown window: {window} (settings|log|vst|prelude|nocturne)")});
+        return json!({"error": format!("unknown window: {window} (settings|log|vst|prelude|nocturne|midi-info)")});
     };
     push_action(Action::Window { window: kind, open });
     json!({"ok": true, "window": kind.key(), "open": open})

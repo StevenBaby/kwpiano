@@ -15,6 +15,7 @@ mod keyspec;
 mod lang;
 mod layout;
 mod log_ui;
+mod midi_info;
 mod model;
 mod nocturne;
 mod offscreen;
@@ -258,6 +259,10 @@ pub struct kwp {
     song_meta_editor: Option<SongMetaEditor>,
     center_song_meta: bool,
     song_meta_rev: u64,
+    /// Inline editor for the current MIDI file's info (title/tempo/time/key).
+    midi_info_editor: Option<MidiInfoEditor>,
+    center_midi_info: bool,
+    midi_info_rev: u64,
     /// Show Save / Save As buttons in the transport bar (default off).
     show_save_button: bool,
     show_save_as_button: bool,
@@ -921,6 +926,9 @@ impl kwp {
             song_meta_editor: None,
             center_song_meta: false,
             song_meta_rev: 0,
+            midi_info_editor: None,
+            center_midi_info: false,
+            midi_info_rev: 0,
             show_save_button: cfg.show_save_button.unwrap_or(false),
             show_save_as_button: cfg.show_save_as_button.unwrap_or(false),
             auto_play_on_open: cfg.auto_play_on_open.unwrap_or(true),

@@ -90,8 +90,10 @@ pub struct MidiInfo {
     /// Initial tempo in BPM.
     pub tempo_bpm: Option<f64>,
     /// Key signature meta event (e.g. "G major" / "E minor"), if present.
-    #[allow(dead_code)]
     pub key_sig: Option<String>,
+    /// Raw MIDI key-signature fifths (-7..=7) and major/minor flag.
+    pub key_fifths: Option<i8>,
+    pub key_minor: bool,
     /// Number of MTrk chunks.
     pub tracks: usize,
     /// PPQN division (None for SMPTE division).

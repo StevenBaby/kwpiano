@@ -57,6 +57,19 @@ pub(super) struct SongMetaEditor {
     pub instrument: String,
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct MidiInfoEditor {
+    pub title: String,
+    pub tempo_bpm: f64,
+    pub time_num: u32,
+    pub time_den: u32,
+    /// File key-signature metadata: fifths (-7..=7) and major/minor flag.
+    pub key_fifths: Option<i8>,
+    pub key_minor: bool,
+    pub tracks: usize,
+    pub ppqn: Option<u16>,
+}
+
 /// Active tab in the VST plug-in manager window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(super) enum VstTab {

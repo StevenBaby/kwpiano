@@ -19,12 +19,15 @@ impl kwp {
         let mut click_save = false;
         let mut click_save_as = false;
         let loop_on = crate::song::loop_enabled();
-        let save_enabled = !recording
-            && last.as_ref().is_some_and(|(p, _, _)| {
-                p.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("fpm"))
-            });
+        let last_ext = last
+            .as_ref()
+            .and_then(|(p, _, _)| p.extension())
+            .and_then(|e| e.to_str())
+            .unwrap_or("");
+        let last_is_fpm = last_ext.eq_ignore_ascii_case("fpm");
+        let last_is_midi =
+            last_ext.eq_ignore_ascii_case("mid") || last_ext.eq_ignore_ascii_case("midi");
+        let save_enabled = !recording && (last_is_fpm || last_is_midi);
 
         let old_spacing = ui.spacing().item_spacing.x;
         ui.spacing_mut().item_spacing.x = 3.0 * s;
@@ -95,19 +98,27 @@ impl kwp {
         // transport keys: visual order [open] [save] [record] [play] [stop] [loop].
         ui.add_space(4.0 * s);
         let save_tip = if save_enabled {
-            lang.pick("保存 FPM 文件信息", "Save FPM metadata")
+            if last_is_midi {
+                lang.pick("保存 MIDI 文件信息", "Save MIDI metadata")
+            } else {
+                lang.pick("保存 FPM 文件信息", "Save FPM metadata")
+            }
         } else {
             lang.pick(
-                "保存 FPM 文件信息（需要先打开 .fpm 文件）",
-                "Save FPM metadata (open a .fpm file first)",
+                "保存文件信息（需要先打开 .fpm 或 MIDI 文件）",
+                "Save song metadata (open an .fpm or MIDI file first)",
             )
         };
         let save_as_tip = if save_enabled {
-            lang.pick("另存为 FPM 文件…", "Save FPM as…")
+            if last_is_midi {
+                lang.pick("另存为 MIDI 文件…", "Save MIDI as…")
+            } else {
+                lang.pick("另存为 FPM 文件…", "Save FPM as…")
+            }
         } else {
             lang.pick(
-                "另存为 FPM 文件…（需要先打开 .fpm 文件）",
-                "Save FPM as… (open a .fpm file first)",
+                "另存为文件…（需要先打开 .fpm 或 MIDI 文件）",
+                "Save song as… (open an .fpm or MIDI file first)",
             )
         };
         if self.show_save_as_button

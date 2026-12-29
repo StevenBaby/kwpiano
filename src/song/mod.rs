@@ -21,17 +21,22 @@ pub use format::{
     CompiledSong, MidiInfo, PlayAction, PlayEvent, RecordedMidi, SongDisplayConfig, SongFormat,
     SongMeta, save_recording,
 };
+pub use midi::{
+    midi_key_fifths_for_pc, midi_key_name, midi_key_root, midi_key_root_key_code, midi_key_root_pc,
+    parse_midi_key_name,
+};
 pub use offline::{
     begin_offline_playback, finish_offline_playback, input_locked, set_offline_position,
 };
 pub(crate) use playback::{
     apply_fpm_group_config_to_snapshot, apply_fpm_group_keymap_to_snapshot, live_fpm_note,
+    transpose_midi_export_msg,
 };
 pub use playback::{
     close_song, fpm_meta_state, is_paused, last_song, load_playback, loop_enabled, meta_revision,
-    playback_speed, replay_playback, save_song_meta, save_song_meta_as, seek_playback,
-    set_loop_enabled, set_playback_speed, song_progress, start_playback, stop_playback,
-    toggle_pause, update_song_meta,
+    midi_info_state, midi_output_transpose, playback_speed, replay_playback, save_song_meta,
+    save_song_meta_as, seek_playback, set_loop_enabled, set_playback_speed, set_ui_key_sig_code,
+    song_progress, start_playback, stop_playback, toggle_pause, update_midi_info, update_song_meta,
 };
 pub(crate) use recording::record_message;
 pub use recording::{is_playing, is_recording, recording_stats, start_recording, stop_recording};
@@ -49,6 +54,17 @@ pub struct FpmInitialKeyboard {
     pub keymap: Option<std::sync::Arc<crate::keymap::KeyMap>>,
     pub config: Option<SongDisplayConfig>,
     pub groups: Vec<crate::keys::PlayGroupState>,
+}
+
+/// Footer key code for a MIDI file's key-signature root (if present).
+pub fn midi_initial_key_code(path: &std::path::Path) -> Option<i32> {
+    let compiled = compile_song(path).ok()?;
+    if compiled.format != SongFormat::Midi {
+        return None;
+    }
+    let info = compiled.midi_info?;
+    info.key_fifths
+        .map(|sf| midi_key_root_key_code(sf, info.key_minor))
 }
 
 pub fn fpm_initial_keyboard(path: &std::path::Path) -> Option<FpmInitialKeyboard> {

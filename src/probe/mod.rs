@@ -21,6 +21,7 @@ pub enum WindowKind {
     Vst,
     Prelude,
     Nocturne,
+    MidiInfo,
 }
 
 impl WindowKind {
@@ -31,6 +32,7 @@ impl WindowKind {
             "vst" => Some(Self::Vst),
             "prelude" => Some(Self::Prelude),
             "nocturne" => Some(Self::Nocturne),
+            "midi-info" | "midi" => Some(Self::MidiInfo),
             _ => None,
         }
     }
@@ -42,6 +44,7 @@ impl WindowKind {
             Self::Vst => "vst",
             Self::Prelude => "prelude",
             Self::Nocturne => "nocturne",
+            Self::MidiInfo => "midi-info",
         }
     }
 }

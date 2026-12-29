@@ -1,16 +1,17 @@
 //! Playback thread, transport controller, seeking and progress reporting.
 
-use super::format::{MidiInfo, PlayAction, SongMeta, compile_song};
+use super::format::{MidiInfo, PlayAction, SongFormat, SongMeta, compile_song};
 use super::recording::{PLAYING, is_playing};
 use super::state::{
     clear_song_display, clear_song_keymap, clear_song_keys, set_song_display, set_song_key,
     set_song_keymap,
 };
 use crate::keymap::KeyMap;
-use crate::synth::{SynthMsg, SynthShared};
+use crate::synth::SynthMsg;
+use crate::synth::SynthShared;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -53,20 +54,26 @@ pub fn song_progress() -> Option<SongProgress> {
         return None;
     };
     let _path = st.path.as_ref()?;
-    let duration_ms = st.duration_ms.max(0.0);
-    let offline_pos = super::offline::position_ms();
-    let position_ms = if let Some(p) = offline_pos {
-        p.clamp(0.0, duration_ms)
-    } else if st.playing || st.finished {
-        load_position().clamp(0.0, duration_ms)
-    } else {
-        0.0
-    };
     let is_fpm = st
         .path
         .as_ref()
         .and_then(|p| p.extension())
         .is_some_and(|e| e.eq_ignore_ascii_case("fpm"));
+    let offline_pos = super::offline::position_ms();
+    let raw_duration = st.duration_ms.max(0.0);
+    let scale = if !is_fpm && offline_pos.is_none() {
+        tempo_scale() as f64
+    } else {
+        1.0
+    };
+    let duration_ms = raw_duration / scale;
+    let position_ms = if let Some(p) = offline_pos {
+        p.clamp(0.0, raw_duration)
+    } else if st.playing || st.finished {
+        (load_position() / scale).clamp(0.0, duration_ms)
+    } else {
+        0.0
+    };
     Some(SongProgress {
         title: st.title.clone(),
         position_ms,
@@ -94,6 +101,16 @@ struct PlaybackState {
     events: usize,
     meta: SongMeta,
     midi_info: Option<MidiInfo>,
+    /// Tempo (BPM) of the compiled MIDI file before any in-memory MIDI info edits.
+    orig_tempo_bpm: Option<f64>,
+    /// Initial tempo (BPM) currently stored in the MIDI file on disk.
+    disk_tempo_bpm: Option<f64>,
+    /// Footer root semitone of the MIDI file as opened in this session.
+    midi_base_footer: i32,
+    /// Transpose already baked into the file on disk since the session opened.
+    midi_baked_offset: i32,
+    /// Transpose baked into the events loaded by the current playback thread.
+    midi_compiled_offset: i32,
     meta_dirty: bool,
 }
 
@@ -101,6 +118,48 @@ static PLAYBACK: OnceLock<Mutex<PlaybackState>> = OnceLock::new();
 static PLAY_POS_BITS: AtomicU64 = AtomicU64::new(0);
 static LOOP_PLAYBACK: AtomicBool = AtomicBool::new(false);
 static PLAY_RATE_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+static TEMPO_SCALE_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+/// Footer key root semitone of the MIDI file as opened in this session.
+static LIVE_MIDI_BASE_FOOTER: AtomicI32 = AtomicI32::new(0);
+/// Transpose already baked into the events loaded by the current thread.
+static LIVE_MIDI_COMPILED: AtomicI32 = AtomicI32::new(0);
+/// Current live keyboard key-signature code (kept in sync by the UI).
+static UI_KEY_SIG_CODE: AtomicI32 = AtomicI32::new(0);
+
+/// Update the current live keyboard key-signature code (used when baking MIDI
+/// Key transposition on save).
+pub fn set_ui_key_sig_code(code: i32) {
+    UI_KEY_SIG_CODE.store(code.rem_euclid(15), Ordering::Relaxed);
+}
+
+/// Wrap a semitone delta into the nearest interval (-6..=6).
+fn wrap_midi_transpose(delta: i32) -> i32 {
+    let mut d = delta.rem_euclid(12);
+    if d > 6 {
+        d -= 12;
+    }
+    d
+}
+
+/// Transpose needed when compiling the current MIDI file from disk (e.g.
+/// export) to match the footer root Key and any already-baked notes.
+pub fn midi_output_transpose(snap: Option<&crate::keys::LiveKeySnapshot>) -> i32 {
+    let Ok(st) = playback_lock().lock() else {
+        return 0;
+    };
+    let f_cur = midi_transpose_delta(snap);
+    wrap_midi_transpose(f_cur - st.midi_base_footer) - st.midi_baked_offset
+}
+
+/// Current MIDI tempo override factor (edited BPM / compiled BPM). FPM songs
+/// always use 1.0.
+fn tempo_scale() -> f32 {
+    f32::from_bits(TEMPO_SCALE_BITS.load(Ordering::Relaxed)).clamp(0.05, 20.0)
+}
+
+fn set_tempo_scale(scale: f32) {
+    TEMPO_SCALE_BITS.store(scale.clamp(0.05, 20.0).to_bits(), Ordering::Relaxed);
+}
 
 /// Playback speed multiplier (1.0 = normal speed).
 pub fn playback_speed() -> f32 {
@@ -144,6 +203,11 @@ fn playback_lock() -> &'static Mutex<PlaybackState> {
             events: 0,
             meta: SongMeta::default(),
             midi_info: None,
+            orig_tempo_bpm: None,
+            disk_tempo_bpm: None,
+            midi_base_footer: 0,
+            midi_baked_offset: 0,
+            midi_compiled_offset: 0,
             meta_dirty: false,
         })
     })
@@ -197,34 +261,124 @@ pub fn fpm_meta_state() -> Option<(PathBuf, SongMeta)> {
     Some((path, st.meta.clone()))
 }
 
-/// Save the current `.fpm` (its events + in-memory metadata) under a new
-/// path, and continue using that new file as the current song.
+/// Update the loaded MIDI file's metadata (title, tempo, time signature, key
+/// signature) in memory; call `save_song_meta` to persist it.
+pub fn update_midi_info(meta: SongMeta, info: MidiInfo) -> Result<(), String> {
+    let Ok(mut st) = playback_lock().lock() else {
+        return Err("playback lock poisoned".to_string());
+    };
+    let Some(path) = st.path.as_ref() else {
+        return Err("no song loaded".to_string());
+    };
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"))
+    {
+        return Err("current song is not a .mid/.midi file".to_string());
+    }
+    if !meta.title.trim().is_empty() {
+        st.title = meta.title.clone();
+    }
+    st.meta = meta;
+    let new_bpm = info.tempo_bpm;
+    st.midi_info = Some(info);
+    st.meta_dirty = true;
+    let base = st.orig_tempo_bpm;
+    let scale = match (base, new_bpm) {
+        (Some(old), Some(new)) if old > 0.0 && new > 0.0 => (new / old) as f32,
+        _ => 1.0,
+    };
+    set_tempo_scale(scale);
+    drop(st);
+    bump_meta_revision();
+    crate::log::log("song: midi info edited in memory (not saved yet)");
+    Ok(())
+}
+
+/// Path + current song metadata/MIDI info of the loaded MIDI file, if any.
+pub fn midi_info_state() -> Option<(PathBuf, SongMeta, MidiInfo)> {
+    let st = playback_lock().lock().ok()?;
+    let path = st.path.clone()?;
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"))
+    {
+        return None;
+    }
+    Some((path, st.meta.clone(), st.midi_info.clone()?))
+}
+
+/// Save the current song's metadata under a new path (FPM metadata or MIDI
+/// meta/tempo map), and continue using that new file as the current song.
 pub fn save_song_meta_as(path: &Path) -> Result<(), String> {
-    let (old_path, meta) = fpm_meta_state().ok_or_else(|| "no .fpm song loaded".to_string())?;
-    let mut file = super::freepiano::load_fpm(&old_path)?;
-    file.title = meta.title.clone();
-    file.author = meta.author.clone();
-    file.comment = meta.comment.clone();
-    file.instrument = meta.instrument.clone();
-    super::freepiano::save_fpm(path, &file)?;
+    let (old_path, meta, midi_info, transpose_bake, baked_after) = {
+        let Ok(st) = playback_lock().lock() else {
+            return Err("playback lock poisoned".to_string());
+        };
+        let old_path = st
+            .path
+            .clone()
+            .ok_or_else(|| "no song loaded".to_string())?;
+        let target = wrap_midi_transpose(
+            crate::keys::key_sig_semitone(UI_KEY_SIG_CODE.load(Ordering::Relaxed))
+                - st.midi_base_footer,
+        );
+        (
+            old_path,
+            st.meta.clone(),
+            st.midi_info.clone(),
+            target - st.midi_baked_offset,
+            target,
+        )
+    };
+    let is_fpm = old_path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("fpm"));
+    let is_midi = old_path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"));
+    if is_fpm {
+        let mut file = super::freepiano::load_fpm(&old_path)?;
+        file.title = meta.title.clone();
+        file.author = meta.author.clone();
+        file.comment = meta.comment.clone();
+        file.instrument = meta.instrument.clone();
+        super::freepiano::save_fpm(path, &file)?;
+    } else if is_midi {
+        let info = midi_info
+            .clone()
+            .ok_or_else(|| "no MIDI info loaded".to_string())?;
+        super::midi::save_midi_meta_as(&old_path, path, &meta.title, &info, transpose_bake)?;
+    } else {
+        return Err("current song is not a supported file format".to_string());
+    }
     if let Ok(mut st) = playback_lock().lock()
         && st.path.as_ref() == Some(&old_path)
     {
         st.path = Some(path.to_path_buf());
         st.meta = meta.clone();
+        if is_midi {
+            st.midi_info = midi_info.clone();
+            st.midi_baked_offset = baked_after;
+            st.disk_tempo_bpm = midi_info.as_ref().and_then(|m| m.tempo_bpm);
+        }
         if !meta.title.trim().is_empty() {
             st.title = meta.title.clone();
         }
         st.meta_dirty = false;
     }
     bump_meta_revision();
-    crate::log::log(format!("song: saved fpm copy to {}", path.display()));
+    crate::log::log(format!(
+        "song: saved {} copy to {}",
+        if is_fpm { "fpm" } else { "midi" },
+        path.display()
+    ));
     Ok(())
 }
 
-/// Persist the current `.fpm` metadata header back to its file.
+/// Persist the current song's metadata header/meta events back to its file.
 pub fn save_song_meta() -> Result<(), String> {
-    let (path, meta) = {
+    let (path, meta, midi_info, transpose_bake, baked_after) = {
         let Ok(st) = playback_lock().lock() else {
             return Err("playback lock poisoned".to_string());
         };
@@ -232,31 +386,59 @@ pub fn save_song_meta() -> Result<(), String> {
             .path
             .clone()
             .ok_or_else(|| "no song loaded".to_string())?;
-        (path, st.meta.clone())
+        let target = wrap_midi_transpose(
+            crate::keys::key_sig_semitone(UI_KEY_SIG_CODE.load(Ordering::Relaxed))
+                - st.midi_base_footer,
+        );
+        (
+            path,
+            st.meta.clone(),
+            st.midi_info.clone(),
+            target - st.midi_baked_offset,
+            target,
+        )
     };
-    if !path
+    let is_fpm = path
         .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("fpm"))
-    {
-        return Err("current song is not a .fpm file".to_string());
+        .is_some_and(|e| e.eq_ignore_ascii_case("fpm"));
+    let is_midi = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"));
+    if is_fpm {
+        let mut file = super::freepiano::load_fpm(&path)?;
+        file.title = meta.title.clone();
+        file.author = meta.author.clone();
+        file.comment = meta.comment.clone();
+        file.instrument = meta.instrument.clone();
+        super::freepiano::save_fpm(&path, &file)?;
+    } else if is_midi {
+        let info = midi_info
+            .clone()
+            .ok_or_else(|| "no MIDI info loaded".to_string())?;
+        super::midi::save_midi_meta(&path, &meta.title, &info, transpose_bake)?;
+    } else {
+        return Err("current song is not a supported file format".to_string());
     }
-    let mut file = super::freepiano::load_fpm(&path)?;
-    file.title = meta.title.clone();
-    file.author = meta.author.clone();
-    file.comment = meta.comment.clone();
-    file.instrument = meta.instrument.clone();
-    super::freepiano::save_fpm(&path, &file)?;
     if let Ok(mut st) = playback_lock().lock()
         && st.path.as_ref() == Some(&path)
     {
         st.meta = meta.clone();
+        if is_midi {
+            st.midi_info = midi_info.clone();
+            st.midi_baked_offset = baked_after;
+            st.disk_tempo_bpm = midi_info.as_ref().and_then(|m| m.tempo_bpm);
+        }
         if !meta.title.trim().is_empty() {
             st.title = meta.title.clone();
         }
         st.meta_dirty = false;
     }
     bump_meta_revision();
-    crate::log::log(format!("song: saved fpm metadata to {}", path.display()));
+    crate::log::log(format!(
+        "song: saved {} metadata to {}",
+        if is_fpm { "fpm" } else { "midi" },
+        path.display()
+    ));
     Ok(())
 }
 
@@ -358,8 +540,11 @@ pub(super) fn install_offline_session(
     st.events = compiled.events.len();
     st.meta = compiled.meta.clone();
     st.midi_info = compiled.midi_info.clone();
+    st.orig_tempo_bpm = compiled.midi_info.as_ref().and_then(|m| m.tempo_bpm);
+    st.disk_tempo_bpm = st.orig_tempo_bpm;
     st.meta_dirty = false;
     drop(st);
+    set_tempo_scale(1.0);
     if let Some(h) = handle {
         let _ = h.join();
     }
@@ -409,9 +594,18 @@ pub fn close_song(shared: &Arc<SynthShared>) {
         st.duration_ms = 0.0;
         st.events = 0;
         st.meta = SongMeta::default();
+        st.midi_info = None;
+        st.orig_tempo_bpm = None;
+        st.disk_tempo_bpm = None;
+        st.midi_base_footer = 0;
+        st.midi_baked_offset = 0;
+        st.midi_compiled_offset = 0;
         st.meta_dirty = false;
         (st.handle.take(), was)
     };
+    set_tempo_scale(1.0);
+    LIVE_MIDI_BASE_FOOTER.store(0, Ordering::Relaxed);
+    LIVE_MIDI_COMPILED.store(0, Ordering::Relaxed);
     PLAYING.store(false, Ordering::SeqCst);
     store_position(0.0);
     if let Some(h) = handle {
@@ -430,7 +624,7 @@ pub fn close_song(shared: &Arc<SynthShared>) {
 /// Seek the current/last song to `position_ms` and continue (or remain paused
 /// if the session was paused). If nothing is loaded yet, returns an error.
 pub fn seek_playback(position_ms: f64, shared: &Arc<SynthShared>) -> Result<(), String> {
-    let (path, was_paused) = {
+    let (path, was_paused, factor) = {
         let Ok(st) = playback_lock().lock() else {
             return Err("playback lock poisoned".to_string());
         };
@@ -438,14 +632,38 @@ pub fn seek_playback(position_ms: f64, shared: &Arc<SynthShared>) -> Result<(), 
             .path
             .clone()
             .ok_or_else(|| "no song loaded".to_string())?;
-        (path, st.playing && st.paused)
+        let midi = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"));
+        let factor = if midi {
+            match (
+                st.midi_info.as_ref().and_then(|m| m.tempo_bpm),
+                st.disk_tempo_bpm,
+            ) {
+                (Some(info_bpm), Some(disk_bpm)) if info_bpm > 0.0 && disk_bpm > 0.0 => {
+                    info_bpm / disk_bpm
+                }
+                _ => 1.0,
+            }
+        } else {
+            1.0
+        };
+        (path, st.playing && st.paused, factor)
     };
     if crate::song::is_recording() {
         return Err("stop recording before seeking".to_string());
     }
     // Seeking (including dragging the progress bar back to 0) is not an
     // "open": keep the live keyboard layout/key signature edits intact.
-    start_playback_internal(&path, shared, position_ms.max(0.0), was_paused, false)
+    // Displayed position is tempo-scaled for edited MIDI files; internal
+    // playback positions stay on the file's compiled timeline.
+    start_playback_internal(
+        &path,
+        shared,
+        position_ms.max(0.0) * factor,
+        was_paused,
+        false,
+    )
 }
 
 /// Load a song file and play it from the beginning.
@@ -534,6 +752,105 @@ pub(crate) fn live_fpm_note(snap: &crate::keys::LiveKeySnapshot, vk: u16) -> Opt
     Some((note as u8, vel, channel))
 }
 
+/// Live MIDI transposition delta from a keyboard snapshot's key signature.
+pub(crate) fn midi_transpose_delta(snap: Option<&crate::keys::LiveKeySnapshot>) -> i32 {
+    snap.map(|s| crate::keys::key_sig_semitone(s.key_sig))
+        .unwrap_or(0)
+}
+
+/// Transpose a constant-offset MIDI export/offline note message.
+pub(crate) fn transpose_midi_export_msg(msg: SynthMsg, delta: i32) -> Option<SynthMsg> {
+    if delta == 0 {
+        return Some(msg);
+    }
+    match msg {
+        SynthMsg::NoteOn { note, vel } if vel > 0 => Some(SynthMsg::NoteOn {
+            note: transpose_midi_note(note, delta)?,
+            vel,
+        }),
+        SynthMsg::NoteOff { note } => Some(SynthMsg::NoteOff {
+            note: transpose_midi_note(note, delta)?,
+        }),
+        SynthMsg::NoteOn { note, .. } => Some(SynthMsg::NoteOff {
+            note: transpose_midi_note(note, delta)?,
+        }),
+        SynthMsg::PolyAftertouch { note, pressure } => Some(SynthMsg::PolyAftertouch {
+            note: transpose_midi_note(note, delta)?,
+            pressure,
+        }),
+        other => Some(other),
+    }
+}
+
+/// Transpose a MIDI note by a signed semitone offset, dropping out-of-range notes.
+fn transpose_midi_note(note: u8, delta: i32) -> Option<u8> {
+    let n = note as i32 + delta;
+    (0..=127).contains(&n).then_some(n as u8)
+}
+
+fn release_midi_active(
+    active: &mut HashMap<(i8, u8), Vec<u8>>,
+    channel: i8,
+    note: u8,
+) -> Option<u8> {
+    let stack = active.get_mut(&(channel, note))?;
+    let out = stack.pop();
+    if stack.is_empty() {
+        active.remove(&(channel, note));
+    }
+    out
+}
+
+/// Map a MIDI file event through live channel-note tracking and live key
+/// transposition. FPM raw MIDI events pass through unchanged (their notes are
+/// already resolved by `PlayAction::FpmKey`).
+fn process_midi_playback_msg(
+    shared: &SynthShared,
+    is_midi_song: bool,
+    channel: i8,
+    msg: SynthMsg,
+    midi_active: &mut HashMap<(i8, u8), Vec<u8>>,
+) -> Option<SynthMsg> {
+    if !is_midi_song {
+        return Some(msg);
+    }
+    match msg {
+        SynthMsg::NoteOn { note, vel } if vel > 0 => {
+            let snap = shared.live_keys();
+            let f_cur = midi_transpose_delta(snap.as_ref());
+            let target = wrap_midi_transpose(f_cur - LIVE_MIDI_BASE_FOOTER.load(Ordering::Relaxed));
+            let delta = target - LIVE_MIDI_COMPILED.load(Ordering::Relaxed);
+            let n = transpose_midi_note(note, delta)?;
+            crate::synth::channel_notes::note_on(channel, n);
+            midi_active.entry((channel, note)).or_default().push(n);
+            Some(SynthMsg::NoteOn { note: n, vel })
+        }
+        SynthMsg::NoteOff { note } => {
+            let n = release_midi_active(midi_active, channel, note)?;
+            crate::synth::channel_notes::note_off(channel, n);
+            Some(SynthMsg::NoteOff { note: n })
+        }
+        SynthMsg::NoteOn { note, .. } => {
+            let n = release_midi_active(midi_active, channel, note)?;
+            crate::synth::channel_notes::note_off(channel, n);
+            Some(SynthMsg::NoteOff { note: n })
+        }
+        SynthMsg::PolyAftertouch { note, pressure } => {
+            let snap = shared.live_keys();
+            let f_cur = midi_transpose_delta(snap.as_ref());
+            let target = wrap_midi_transpose(f_cur - LIVE_MIDI_BASE_FOOTER.load(Ordering::Relaxed));
+            let delta = target - LIVE_MIDI_COMPILED.load(Ordering::Relaxed);
+            let n = transpose_midi_note(note, delta)?;
+            Some(SynthMsg::PolyAftertouch { note: n, pressure })
+        }
+        SynthMsg::AllNotesOff | SynthMsg::AllSoundOff => {
+            midi_active.clear();
+            Some(msg)
+        }
+        other => Some(other),
+    }
+}
+
 fn start_playback_internal(
     path: &Path,
     shared: &Arc<SynthShared>,
@@ -541,6 +858,27 @@ fn start_playback_internal(
     start_paused: bool,
     apply_initial_group: bool,
 ) -> Result<(), String> {
+    // Replay/seek of the same MIDI file keeps in-memory MIDI info edits.
+    let kept_midi = if !apply_initial_group {
+        playback_lock().lock().ok().and_then(|st| {
+            if st.path.as_deref() == Some(path) {
+                st.midi_info.clone().map(|mi| {
+                    (
+                        st.title.clone(),
+                        st.meta.clone(),
+                        mi,
+                        st.meta_dirty,
+                        st.midi_base_footer,
+                        st.midi_baked_offset,
+                    )
+                })
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
     // Stop any existing session first (also silences old held notes).
     if is_playing() {
         stop_playback(shared);
@@ -549,9 +887,48 @@ fn start_playback_internal(
     if compiled.events.is_empty() {
         return Err(format!("{}: no playable events", path.display()));
     }
-    let title = compiled.title;
-    let meta = compiled.meta;
-    let midi_info = compiled.midi_info;
+    let is_midi = compiled.format == SongFormat::Midi;
+    let mut title = compiled.title;
+    let mut meta = compiled.meta;
+    let mut midi_info = compiled.midi_info;
+    let mut meta_dirty = false;
+    let mut midi_base_footer = 0i32;
+    let mut midi_baked_offset = 0i32;
+    let orig_tempo_bpm = midi_info.as_ref().and_then(|m| m.tempo_bpm);
+    let compiled_base_footer = midi_info
+        .as_ref()
+        .and_then(|m| {
+            m.key_fifths.map(|sf| {
+                let code = super::midi::midi_key_root_key_code(sf, m.key_minor);
+                crate::keys::key_sig_semitone(code)
+            })
+        })
+        .unwrap_or(0);
+    if is_midi
+        && let Some((kept_title, kept_meta, kept_info, kept_dirty, kept_base_footer, kept_baked)) =
+            kept_midi
+    {
+        title = kept_title;
+        meta = kept_meta;
+        midi_info = Some(kept_info);
+        meta_dirty = kept_dirty;
+        midi_base_footer = kept_base_footer;
+        midi_baked_offset = kept_baked;
+    } else if is_midi {
+        midi_base_footer = compiled_base_footer;
+    }
+    let midi_compiled_offset = if is_midi { midi_baked_offset } else { 0 };
+    LIVE_MIDI_BASE_FOOTER.store(midi_base_footer, Ordering::Relaxed);
+    LIVE_MIDI_COMPILED.store(midi_compiled_offset, Ordering::Relaxed);
+    let tempo_scale_value = if is_midi {
+        match (orig_tempo_bpm, midi_info.as_ref().and_then(|m| m.tempo_bpm)) {
+            (Some(old), Some(new)) if old > 0.0 && new > 0.0 => (new / old) as f32,
+            _ => 1.0,
+        }
+    } else {
+        1.0
+    };
+    set_tempo_scale(tempo_scale_value);
     let duration_ms = compiled.duration_ms.max(0.0);
     let events = compiled.events;
     let start_ms = start_ms.clamp(0.0, duration_ms);
@@ -645,6 +1022,7 @@ fn start_playback_internal(
             let mut current_sustain = initial_sustain;
             let mut current_pitch = initial_pitch;
             let mut live_active: HashMap<u16, Vec<(u8, i8)>> = HashMap::new();
+            let mut midi_active: HashMap<(i8, u8), Vec<u8>> = HashMap::new();
             let mut need_restore = true;
             let mut last_tick = Instant::now();
             loop {
@@ -667,7 +1045,9 @@ fn start_playback_internal(
                     }
                     need_restore = false;
                 }
-                pos_ms += dt_ms * playback_speed() as f64;
+                pos_ms += dt_ms
+                    * playback_speed() as f64
+                    * if is_midi { tempo_scale() as f64 } else { 1.0 };
                 while idx < events.len() && events[idx].time_ms <= pos_ms {
                     match &events[idx].action {
                         PlayAction::FpmKey {
@@ -702,30 +1082,40 @@ fn start_playback_internal(
                             }
                         }
                         PlayAction::Midi { msg, channel } => {
-                            let msg = *msg;
-                            let channel = *channel;
-                            match msg {
-                                SynthMsg::NoteOn { note, vel } => {
-                                    if vel > 0 {
-                                        crate::synth::channel_notes::note_on(channel, note);
-                                    } else {
-                                        crate::synth::channel_notes::note_off(channel, note);
+                            if let Some(out) = process_midi_playback_msg(
+                                &shared_thread,
+                                is_midi,
+                                *channel,
+                                *msg,
+                                &mut midi_active,
+                            ) {
+                                match out {
+                                    SynthMsg::NoteOn { note, vel } if !is_midi && vel > 0 => {
+                                        crate::synth::channel_notes::note_on(*channel, note);
                                     }
+                                    SynthMsg::NoteOff { note } if !is_midi => {
+                                        crate::synth::channel_notes::note_off(*channel, note);
+                                    }
+                                    SynthMsg::NoteOn { note, vel: 0 } if !is_midi => {
+                                        crate::synth::channel_notes::note_off(*channel, note);
+                                    }
+                                    _ => {}
                                 }
-                                SynthMsg::NoteOff { note } => {
-                                    crate::synth::channel_notes::note_off(channel, note);
+                                match out {
+                                    SynthMsg::SustainLevel(l) => {
+                                        current_sustain = l.clamp(0.0, 1.0)
+                                    }
+                                    SynthMsg::Sustain(on) => {
+                                        current_sustain = if on { 1.0 } else { 0.0 }
+                                    }
+                                    SynthMsg::ControlChange { cc: 64, val } => {
+                                        current_sustain = val as f32 / 127.0;
+                                    }
+                                    SynthMsg::PitchBend(s) => current_pitch = Some(s),
+                                    _ => {}
                                 }
-                                SynthMsg::SustainLevel(l) => current_sustain = l.clamp(0.0, 1.0),
-                                SynthMsg::Sustain(on) => {
-                                    current_sustain = if on { 1.0 } else { 0.0 }
-                                }
-                                SynthMsg::ControlChange { cc: 64, val } => {
-                                    current_sustain = val as f32 / 127.0;
-                                }
-                                SynthMsg::PitchBend(s) => current_pitch = Some(s),
-                                _ => {}
+                                shared_thread.send_playback(out);
                             }
-                            shared_thread.send_playback(msg);
                         }
                         PlayAction::Key { vk, down } => set_song_key(*vk, *down),
                         PlayAction::Config(cfg) => {
@@ -758,6 +1148,7 @@ fn start_playback_internal(
                         idx = 0;
                         need_restore = false;
                         live_active.clear();
+                        midi_active.clear();
                         clear_song_keys();
                         if let Some(cfg) = loop_config {
                             set_song_display(cfg);
@@ -826,7 +1217,12 @@ fn start_playback_internal(
     st.events = count;
     st.meta = meta;
     st.midi_info = midi_info;
-    st.meta_dirty = false;
+    st.orig_tempo_bpm = orig_tempo_bpm;
+    st.disk_tempo_bpm = orig_tempo_bpm;
+    st.midi_base_footer = midi_base_footer;
+    st.midi_baked_offset = midi_baked_offset;
+    st.midi_compiled_offset = midi_compiled_offset;
+    st.meta_dirty = meta_dirty;
     drop(st);
 
     crate::log::log(format!("song: playback rate {:.2}x", playback_speed()));
@@ -843,9 +1239,67 @@ fn start_playback_internal(
 
 #[cfg(test)]
 mod tests {
-    use super::live_fpm_note;
+    use super::{live_fpm_note, process_midi_playback_msg, transpose_midi_export_msg};
     use crate::keymap::KeyMap;
     use crate::keys::LiveKeySnapshot;
+    use crate::synth::{SynthMsg, SynthShared};
+    use std::collections::HashMap;
+
+    #[test]
+    fn midi_note_follows_live_key_and_releases_transposed_note() {
+        let mut km = KeyMap::default();
+        km.notes.insert(0x31, (0, 0));
+        let shared = SynthShared::new();
+        shared.set_live_keys(LiveKeySnapshot::build(&km, 2, [0, 0], [80, 100], [0, 1]));
+        let mut active = HashMap::new();
+        let on = process_midi_playback_msg(
+            &shared,
+            true,
+            0,
+            SynthMsg::NoteOn { note: 60, vel: 100 },
+            &mut active,
+        );
+        assert!(matches!(on, Some(SynthMsg::NoteOn { note: 62, vel: 100 })));
+        let off = process_midi_playback_msg(
+            &shared,
+            true,
+            0,
+            SynthMsg::NoteOff { note: 60 },
+            &mut active,
+        );
+        assert!(matches!(off, Some(SynthMsg::NoteOff { note: 62 })));
+        assert!(active.is_empty());
+        // Out of range notes are dropped; FPM raw MIDI messages pass through.
+        assert!(
+            process_midi_playback_msg(
+                &shared,
+                true,
+                0,
+                SynthMsg::NoteOn {
+                    note: 127,
+                    vel: 100
+                },
+                &mut active,
+            )
+            .is_none()
+        );
+        let raw = SynthMsg::NoteOn {
+            note: 127,
+            vel: 100,
+        };
+        assert!(matches!(
+            process_midi_playback_msg(&shared, false, 0, raw, &mut active),
+            Some(SynthMsg::NoteOn {
+                note: 127,
+                vel: 100
+            })
+        ));
+        assert!(matches!(
+            transpose_midi_export_msg(SynthMsg::NoteOff { note: 60 }, -2),
+            Some(SynthMsg::NoteOff { note: 58 })
+        ));
+        assert!(transpose_midi_export_msg(SynthMsg::NoteOn { note: 5, vel: 80 }, -7).is_none());
+    }
 
     #[test]
     fn live_fpm_note_follows_keymap_key_sig_velocity() {

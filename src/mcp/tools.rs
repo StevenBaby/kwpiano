@@ -135,7 +135,7 @@ pub(super) fn tool_defs() -> Value {
         },
         {
             "name": "ui_open",
-            "description": "Open (or raise) one of the app's secondary windows: settings | log | vst | prelude | nocturne.",
+            "description": "Open (or raise) one of the app's secondary windows: settings | log | vst | prelude | nocturne | song-meta | midi-info.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"window": {"type": "string"}},
@@ -144,7 +144,7 @@ pub(super) fn tool_defs() -> Value {
         },
         {
             "name": "ui_close",
-            "description": "Close one of the app's secondary windows: settings | log | vst | prelude | nocturne.",
+            "description": "Close one of the app's secondary windows: settings | log | vst | prelude | nocturne | song-meta | midi-info.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"window": {"type": "string"}},
@@ -377,7 +377,7 @@ pub(super) fn tool_defs() -> Value {
         },
         {
             "name": "screenshot",
-            "description": "Capture an in-app window (egui viewport) to a PNG file and return its path/size. Works in the background without focusing or activating the window (hidden/occluded windows are rendered on demand). `window`: main (default), settings, log, export, vst, song, prelude, nocturne. Optional `path` (absolute, or relative to the screenshots folder).",
+            "description": "Capture an in-app window (egui viewport) to a PNG file and return its path/size. Works in the background without focusing or activating the window (hidden/occluded windows are rendered on demand). `window`: main (default), settings, log, export, vst, song, midi-info, prelude, nocturne. Optional `path` (absolute, or relative to the screenshots folder).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -495,16 +495,35 @@ pub(super) fn tool_defs() -> Value {
         },
         {
             "name": "song_meta_save",
-            "description": "Save the current .fpm metadata back to its file.",
+            "description": "Save the current song metadata back to its file (.fpm header or .mid/.midi meta events + tempo map).",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         },
         {
             "name": "song_meta_save_as",
-            "description": "Save the current .fpm (events + metadata) to a new path and keep using it.",
+            "description": "Save the current song metadata to a new path (.fpm or .mid/.midi) and keep using it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"path": {"type": "string"}},
                 "required": ["path"]
+            }
+        },
+        {
+            "name": "midi_info_get",
+            "description": "Get the loaded MIDI file's info: title, tempo_bpm, time_signature (\"4/4\"), key_signature (e.g. \"G major\"), key_fifths, key_minor, tracks, ppqn, dirty.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "midi_info_set",
+            "description": "Update the loaded MIDI file's info in memory (not saved yet; call song_meta_save to write the .mid file). Fields: title, tempo_bpm (10-999), time_signature (e.g. \"4/4\"), key_signature (e.g. \"G major\", \"E minor\", \"none\"/null to clear). Tempo edits also apply to live playback immediately.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "tempo_bpm": {"type": "number"},
+                    "time_signature": {"type": "string"},
+                    "key_signature": {"type": ["string", "null"]}
+                },
+                "additionalProperties": false
             }
         }
     ]);
@@ -1280,6 +1299,40 @@ fn resolve_song_path(raw: &str) -> std::path::PathBuf {
     song
 }
 
+fn midi_info_json(info: &crate::song::MidiInfo) -> Value {
+    let time_sig = info.time_sig.map(|(n, d)| json!([n, d]));
+    let time_sig_text = info.time_sig.map(|(n, d)| format!("{n}/{d}"));
+    json!({
+        "time_signature": time_sig_text,
+        "time_sig": time_sig,
+        "tempo_bpm": info.tempo_bpm,
+        "key_signature": info.key_sig,
+        "key_fifths": info.key_fifths,
+        "key_minor": info.key_minor,
+        "tracks": info.tracks,
+        "ppqn": info.ppqn,
+    })
+}
+
+fn midi_info_reply() -> Value {
+    match crate::song::midi_info_state() {
+        Some((path, meta, info)) => {
+            let mut out = midi_info_json(&info);
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert("loaded".to_string(), json!(true));
+                obj.insert("path".to_string(), json!(path.display().to_string()));
+                obj.insert("title".to_string(), json!(meta.title));
+                let dirty = crate::song::song_progress()
+                    .map(|p| p.meta_dirty)
+                    .unwrap_or(false);
+                obj.insert("dirty".to_string(), json!(dirty));
+            }
+            out
+        }
+        None => json!({"loaded": false}),
+    }
+}
+
 fn song_status_json() -> Value {
     let progress = crate::song::song_progress();
     let last = crate::song::last_song();
@@ -1290,6 +1343,13 @@ fn song_status_json() -> Value {
             "instrument": m.instrument,
             "comment": m.comment,
         })
+    });
+    let midi_state = crate::song::midi_info_state().map(|(_, meta, info)| {
+        let mut out = midi_info_json(&info);
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("title".to_string(), json!(meta.title));
+        }
+        out
     });
     json!({
         "playing": crate::song::is_playing(),
@@ -1303,6 +1363,8 @@ fn song_status_json() -> Value {
         "loop": crate::song::loop_enabled(),
         "speed": crate::song::playback_speed(),
         "meta": meta,
+        "meta_dirty": progress.as_ref().map(|p| p.meta_dirty),
+        "midi_info": midi_state,
     })
 }
 
@@ -2090,7 +2152,12 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
             let Some(raw) = args.get("path").and_then(|v| v.as_str()) else {
                 return json!({"error": "missing path"});
             };
-            let path = resolve_song_output_path(raw, "fpm");
+            let default_ext = crate::song::last_song()
+                .and_then(|(p, _, _)| p.extension().and_then(|e| e.to_str()).map(str::to_string))
+                .filter(|e| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi"))
+                .map(|_| "mid")
+                .unwrap_or("fpm");
+            let path = resolve_song_output_path(raw, default_ext);
             match crate::song::save_song_meta_as(&path) {
                 Ok(()) => {
                     if let Some(parent) = path.parent() {
@@ -2102,6 +2169,84 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
                         ctx.request_repaint();
                     }
                     json!({"ok": true, "path": path.display().to_string()})
+                }
+                Err(e) => json!({"error": e}),
+            }
+        }
+        "midi_info_get" => midi_info_reply(),
+        "midi_info_set" => {
+            let Some((_, mut meta, mut info)) = crate::song::midi_info_state() else {
+                return json!({"error": "no .mid/.midi song loaded"});
+            };
+            let old_key = info.key_fifths.map(|sf| (sf, info.key_minor));
+            if let Some(v) = args.get("title").and_then(|v| v.as_str()) {
+                meta.title = v.to_string();
+            }
+            if let Some(v) = args.get("tempo_bpm") {
+                let Some(bpm) = v.as_f64() else {
+                    return json!({"error": "tempo_bpm must be a number"});
+                };
+                if !bpm.is_finite() || !(10.0..=999.0).contains(&bpm) {
+                    return json!({"error": "tempo_bpm must be within 10-999"});
+                }
+                info.tempo_bpm = Some(bpm);
+            }
+            if let Some(v) = args.get("time_signature") {
+                let Some(text) = v.as_str() else {
+                    return json!({"error": "time_signature must be a string like \"4/4\""});
+                };
+                let Some((num_s, den_s)) = text.split_once('/') else {
+                    return json!({"error": "time_signature must look like \"4/4\""});
+                };
+                let (Ok(num), Ok(den)) = (num_s.trim().parse::<u32>(), den_s.trim().parse::<u32>())
+                else {
+                    return json!({"error": "time_signature must look like \"4/4\""});
+                };
+                if !(1..=32).contains(&num) || den == 0 || !den.is_power_of_two() || den > 64 {
+                    return json!({"error": "time_signature numerator 1-32, denominator power of two <= 64"});
+                }
+                info.time_sig = Some((num as u8, den));
+            }
+            if let Some(v) = args.get("key_signature") {
+                match v {
+                    Value::Null => {
+                        info.key_sig = None;
+                        info.key_fifths = None;
+                        info.key_minor = false;
+                    }
+                    Value::String(s) => {
+                        if s.trim().is_empty() || s.eq_ignore_ascii_case("none") {
+                            info.key_sig = None;
+                            info.key_fifths = None;
+                            info.key_minor = false;
+                        } else {
+                            let Some((sf, minor)) = crate::song::parse_midi_key_name(s) else {
+                                return json!({"error": format!("unknown key_signature: {s} (use e.g. \"G major\", \"E minor\", \"none\")")});
+                            };
+                            info.key_fifths = Some(sf);
+                            info.key_minor = minor;
+                            info.key_sig = Some(crate::song::midi_key_name(sf, minor));
+                        }
+                    }
+                    _ => return json!({"error": "key_signature must be a string or null"}),
+                }
+            }
+            let new_key = info.key_fifths.map(|sf| (sf, info.key_minor));
+            let old_code = old_key.map(|(sf, m)| crate::song::midi_key_root_key_code(sf, m));
+            let new_code = new_key.map(|(sf, m)| crate::song::midi_key_root_key_code(sf, m));
+            match crate::song::update_midi_info(meta, info) {
+                Ok(()) => {
+                    if new_code.is_some() && new_code != old_code {
+                        if let Some(code) = new_code {
+                            let mut patch = serde_json::Map::new();
+                            patch.insert("key_sig".to_string(), json!(code));
+                            let _ = queue_keyboard_patch(patch);
+                        }
+                    }
+                    if let Some(ctx) = super::viewport::egui_ctx() {
+                        ctx.request_repaint();
+                    }
+                    midi_info_reply()
                 }
                 Err(e) => json!({"error": e}),
             }

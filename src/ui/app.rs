@@ -26,6 +26,8 @@ impl eframe::App for kwp {
                         (WindowKind::Prelude, false) => self.show_prelude = false,
                         (WindowKind::Nocturne, true) => self.open_nocturne_window(ctx),
                         (WindowKind::Nocturne, false) => self.show_nocturne = false,
+                        (WindowKind::MidiInfo, true) => self.open_midi_info_window(),
+                        (WindowKind::MidiInfo, false) => self.midi_info_editor = None,
                     }
                     crate::log::log(format!(
                         "probe: ui {} {}",
@@ -972,6 +974,7 @@ impl eframe::App for kwp {
         self.nocturne_window(&ctx);
         self.keymap_editor_window(&ctx);
         self.song_meta_window(&ctx);
+        self.midi_info_window(&ctx);
         if self.offline_video.is_some() {
             ctx.memory_mut(|m| m.stop_text_input());
             egui::Area::new(egui::Id::unique("kwpiano-export-input-lock"))
