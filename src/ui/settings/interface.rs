@@ -82,7 +82,7 @@ impl kwp {
     }
 
     pub(super) fn settings_tab_interface(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
-        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let s = self.dialog_scale();
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-interface")
             .auto_shrink([false, false])
@@ -245,7 +245,7 @@ impl kwp {
                                     "修改后需要重启 kwpiano 才能生效",
                                     "Restart kwpiano to apply this change",
                                 ))
-                                .size(9.5)
+                                .size(11.0 * s)
                                 .color(self.pal.dim),
                             );
                         }
@@ -294,6 +294,75 @@ impl kwp {
                                 });
                                 crate::log::log(format!("graphics quality: {}", q.key()));
                             }
+                        }
+                        let mut ui_scale_choices: Vec<Option<f32>> = vec![
+                            None,
+                            Some(0.75),
+                            Some(0.8),
+                            Some(0.9),
+                            Some(1.0),
+                            Some(1.1),
+                            Some(1.25),
+                            Some(1.5),
+                            Some(1.75),
+                            Some(2.0),
+                        ];
+                        if let Some(cur) = self.ui_scale_pref
+                            && !ui_scale_choices
+                                .iter()
+                                .any(|o| o.is_some_and(|v| (v - cur).abs() < 0.001))
+                        {
+                            ui_scale_choices.push(Some(cur));
+                        }
+                        let mut pick_ui_scale: Option<Option<f32>> = None;
+                        ui.horizontal(|ui| {
+                            form_label(ui, self.lang.pick("界面缩放", "UI scale"));
+                            let cur_label = match self.ui_scale_pref {
+                                Some(v) => format!("{:.0}%", v * 100.0),
+                                None => format!(
+                                    "{} ({:.0}%)",
+                                    self.lang.pick("自动（跟随窗口）", "Auto (fit window)"),
+                                    self.ui_scale * 100.0
+                                ),
+                            };
+                            egui::ComboBox::from_id_salt("settings-ui-scale")
+                                .width(ui.available_width())
+                                .selected_text(cur_label)
+                                .show_ui(ui, |ui| {
+                                    for opt in ui_scale_choices {
+                                        let label = match opt {
+                                            Some(v) => format!("{:.0}%", v * 100.0),
+                                            None => self
+                                                .lang
+                                                .pick("自动（跟随窗口）", "Auto (fit window)")
+                                                .to_string(),
+                                        };
+                                        let sel = match (self.ui_scale_pref, opt) {
+                                            (None, None) => true,
+                                            (Some(a), Some(b)) => (a - b).abs() < 0.001,
+                                            _ => false,
+                                        };
+                                        if ui.selectable_label(sel, label).clicked() {
+                                            pick_ui_scale = Some(opt);
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text(self.lang.pick(
+                                    "自动按窗口宽度缩放；选择百分比后固定按该比例缩放主界面和对话框",
+                                    "Auto scales with the window width; pick a percentage to use a fixed scale for the main UI and dialogs",
+                                ));
+                        });
+                        if let Some(opt) = pick_ui_scale
+                            && opt != self.ui_scale_pref
+                        {
+                            self.ui_scale_pref = opt;
+                            crate::config::update(|c| c.ui_scale = opt);
+                            crate::log::log(match opt {
+                                Some(v) => format!("ui scale: {:.0}% (manual)", v * 100.0),
+                                None => "ui scale: auto".to_string(),
+                            });
+                            ui.ctx().request_repaint();
                         }
                         let mut pick_layout: Option<KeyboardLayout> = None;
                         let mut pick_layout_none = false;
@@ -766,7 +835,7 @@ impl kwp {
                                     "The computer keyboard plays through the selected keymap (default kwpiano.map: F3/F4 key signature, F5–F8 left/right octave, F9–F12 left/right velocity, Esc sustain); put custom maps in {keymap_path}. Right-click the main window for the menu."
                                 ),
                             })
-                            .size(10.0)
+                            .size(11.0 * s)
                             .color(self.pal.dim),
                         );
             });

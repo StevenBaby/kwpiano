@@ -308,6 +308,8 @@ pub struct kwp {
     last_tick: Instant,
     last_input: Instant,
     ui_scale: f32,
+    /// User-selected UI scale (`None` = auto from window width).
+    ui_scale_pref: Option<f32>,
     /// The dialog/global-style scale last applied (via `os::ui::dialog_scale`).
     dialog_scale_applied: f32,
     /// Wayland: a window cannot be raised, so a click on an already-open
@@ -376,6 +378,11 @@ pub(crate) fn enumerate_gpu_adapters() -> Vec<(String, bool)> {
 }
 
 impl kwp {
+    /// Scale for dialogs / secondary windows for the current UI scale mode.
+    pub(super) fn dialog_scale(&self) -> f32 {
+        crate::os::ui::dialog_scale(self.ui_scale, self.ui_scale_pref.is_some())
+    }
+
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         started: Instant,
@@ -471,6 +478,10 @@ impl kwp {
             .as_deref()
             .and_then(LangPref::from_key)
             .unwrap_or(LangPref::System);
+        let ui_scale_pref = cfg
+            .ui_scale
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(|v| v.clamp(0.72, 2.6));
         let lang = lang_pref.resolve();
         let t_fonts = Instant::now();
         install_fonts_for_lang(&cc.egui_ctx, lang);
@@ -953,6 +964,7 @@ impl kwp {
             last_tick: Instant::now(),
             last_input: Instant::now() - Duration::from_secs(1),
             ui_scale: 1.0,
+            ui_scale_pref,
             dialog_scale_applied: 1.0,
             reopen_window: None,
             ui_last_win: None,

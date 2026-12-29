@@ -341,6 +341,27 @@ impl kwp {
                 _ => crate::log::log(format!("settings: unknown graphics_quality: {q}")),
             }
         }
+        if let Some(v) = p.get("ui_scale") {
+            let opt = if v.is_null() {
+                Some(None)
+            } else {
+                v.as_f64().map(|x| {
+                    if x <= 0.0 {
+                        None
+                    } else {
+                        Some((x as f32).clamp(0.72, 2.6))
+                    }
+                })
+            };
+            if let Some(opt) = opt {
+                self.ui_scale_pref = opt;
+                crate::config::update(|c| c.ui_scale = opt);
+                crate::log::log(match opt {
+                    Some(v) => format!("ui scale: {:.0}% (MCP)", v * 100.0),
+                    None => "ui scale: auto (MCP)".to_string(),
+                });
+            }
+        }
         if let Some(g) = s("render_gpu") {
             let lower = g.to_ascii_lowercase();
             if lower == "auto"

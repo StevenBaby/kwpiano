@@ -16,7 +16,7 @@ pub fn raise_existing_window(
 }
 
 /// Scale for secondary windows/dialogs. On Linux scale them with the main UI
-/// window (unlike Windows, which keeps the fixed 1x layout).
-pub fn dialog_scale(main_ui_scale: f32) -> f32 {
+/// window (auto or manual UI scale).
+pub fn dialog_scale(main_ui_scale: f32, _manual: bool) -> f32 {
     main_ui_scale
 }

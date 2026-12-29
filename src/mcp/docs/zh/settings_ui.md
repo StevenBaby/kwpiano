@@ -2,7 +2,7 @@
 
 设置：
 - `settings_get`：返回 persisted `config`、`effective_language`、`gpu.adapters`、`midi`、`options`、`supported_settings_keys`。
-- `settings_set`：可传扁平对象或 `{"patch":{...}}`；支持 `language`(system/zh/en)、`theme`(dark/light)、`dark`、`volume`、`reverb`、`sound_source`、`builtin_engine`、`preset`、`nocturne_preset`、`midi_input`、`midi_output`、`midi_input_channel`、`midi_output_channel`、`qwerty`、`graphics_quality`、`key_signature`、`loop_playback`、`playback_speed`、`audio_host`、`audio_device`、`wasapi_mode`、`vst_path`、`vst_favorite`、`chord_display_style`(name/degree)、`keymap`、`keyboard_layout`、`show_layout`、`show_piano`、`piano_view`、`key_label_style`、`active_note_style`、`sustain_latch`、`sustain_blink`、`active_note_decay`、`active_chord_decay` 等；未知键报错并附 `supported_settings_keys`。
+- `settings_set`：可传扁平对象或 `{"patch":{...}}`；支持 `language`(system/zh/en)、`theme`(dark/light)、`dark`、`volume`、`reverb`、`sound_source`、`builtin_engine`、`preset`、`nocturne_preset`、`midi_input`、`midi_output`、`midi_input_channel`、`midi_output_channel`、`qwerty`、`graphics_quality`、`ui_scale`（`null`/`0` = 自动，或 `0.75`–`2.0`）、`key_signature`、`loop_playback`、`playback_speed`、`audio_host`、`audio_device`、`wasapi_mode`、`vst_path`、`vst_favorite`、`chord_display_style`(name/degree)、`keymap`、`keyboard_layout`、`show_layout`、`show_piano`、`piano_view`、`key_label_style`、`active_note_style`、`sustain_latch`、`sustain_blink`、`active_note_decay`、`active_chord_decay` 等；未知键报错并附 `supported_settings_keys`。
 - `language_set {language}` / `language_status`；`theme_set {theme}` / `theme_toggle` / `theme_status`。
 - `config_get` / `config_set {key, value}`：顶层 config.json 字段读写。
 - `channels_get` / `channels_set`：-2/-1/0/1 四个显示槽位的颜色（RGB/#hex）。

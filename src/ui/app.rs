@@ -417,15 +417,19 @@ impl eframe::App for kwp {
                 })
         });
         let _ = win_h;
-        // Scale follows the window width so auto-fitting the height for the two
-        // optional panels (layout / piano) never feeds back into the text scale.
-        let s = (win_w / BASE_W).clamp(0.72, 2.6);
+        // Scale follows the window width in auto mode, or the user-selected
+        // manual factor from Settings → Interface → UI scale.
+        let auto_s = (win_w / BASE_W).clamp(0.72, 2.6);
+        let s = self
+            .ui_scale_pref
+            .map(|v| v.clamp(0.72, 2.6))
+            .unwrap_or(auto_s);
         self.ui_scale = s;
         // egui's own widgets (context menu, dialogs, tooltips, secondary
         // viewports) read the global text styles / spacing. The platform
         // decides whether they follow the main UI scale; when the scale is 1
-        // (Windows) nothing is touched.
-        let ds = crate::os::ui::dialog_scale(s);
+        // (Windows auto) nothing is touched.
+        let ds = crate::os::ui::dialog_scale(s, self.ui_scale_pref.is_some());
         if (self.dialog_scale_applied - ds).abs() > 0.001 {
             self.dialog_scale_applied = ds;
             ctx.all_styles_mut(|style| {
@@ -455,6 +459,14 @@ impl eframe::App for kwp {
                     egui::TextStyle::Small,
                     egui::FontId::new(11.0 * ds, egui::FontFamily::Proportional),
                 );
+                style.text_styles.insert(
+                    egui::TextStyle::Monospace,
+                    egui::FontId::new(13.0 * ds, egui::FontFamily::Monospace),
+                );
+                style.text_styles.insert(
+                    egui::TextStyle::Heading,
+                    egui::FontId::new(18.0 * ds, egui::FontFamily::Proportional),
+                );
             });
         }
         if self.perf_log && (self.ui_last_win != Some((win_w, win_h))) {
@@ -480,20 +492,26 @@ impl eframe::App for kwp {
         self.vst_loading_overlay(&ctx, s);
 
         // Re-fit the window whenever a panel is toggled (and on startup): natural
-        // content height with the layout card at its canonical height.
+        // content height with the layout card at its canonical height. Never
+        // send InnerSize while maximized: on Windows that un-maximizes the
+        // window and changes its logical width (breaking auto UI scale).
         if self.pending_fit {
             self.pending_fit = false;
-            let natural_h = if self.show_layout {
-                content_h - layout_h_used - gap_used + LAYOUT_FIT_H * s
+            if self.window_maximized {
+                crate::log::log("window fit skipped (maximized)");
             } else {
-                content_h - gap_used
-            };
-            let target_h = natural_h + 20.0 * s + 2.0;
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(win_w, target_h)));
-            crate::log::log(format!(
-                "window fit: {:.0}x{:.0} (content {:.0})",
-                win_w, target_h, content_h
-            ));
+                let natural_h = if self.show_layout {
+                    content_h - layout_h_used - gap_used + LAYOUT_FIT_H * s
+                } else {
+                    content_h - gap_used
+                };
+                let target_h = natural_h + 20.0 * s + 2.0;
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(win_w, target_h)));
+                crate::log::log(format!(
+                    "window fit: {:.0}x{:.0} (content {:.0})",
+                    win_w, target_h, content_h
+                ));
+            }
         }
 
         // Right-click anywhere → MIDI input / preset / terminal / settings.

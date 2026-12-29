@@ -96,8 +96,11 @@ pub(super) const FORM_LABEL_W: f32 = 96.0;
 /// `ui.horizontal` closure: `[label........] [control..............]`.
 pub(super) fn form_label(ui: &mut egui::Ui, text: &str) {
     let h = ui.spacing().interact_size.y.max(24.0);
+    // Global styles are scaled by the dialog scale (`item_spacing.x` is 8 * ds),
+    // so keep the label column proportional to the scaled controls too.
+    let ds = (ui.spacing().item_spacing.x / 8.0).max(0.5);
     ui.allocate_ui_with_layout(
-        egui::vec2(FORM_LABEL_W, h),
+        egui::vec2(FORM_LABEL_W * ds, h),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.label(text);

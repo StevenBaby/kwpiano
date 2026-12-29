@@ -891,7 +891,7 @@ pub(super) fn tool_defs() -> Value {
         },
         {
             "name": "settings_set",
-            "description": "Apply one or more settings live (applies to the UI/main thread and is persisted). Flat object or {\"patch\": {...}}. Keys: language, theme, dark, volume, reverb, sound_source, builtin_engine, preset, nocturne_preset, vst_path, vst_favorite, midi_input, midi_output, midi_input_channel, midi_output_channel, log_midi_in, log_midi_out, context_menu_terminal, auto_play_on_open, show_save_button, show_save_as_button, qwerty, block_system_hotkeys, background_play, show_splash, close_to_tray, show_tray_icon, allow_multiple_instances, sustain_blink, active_note_decay, active_chord_decay, show_log, graphics_quality, render_gpu, keyboard_layout, show_layout, keymap, piano_view, show_piano, key_label_style, active_note_style, chord_display_style, key_signature, octave_left, octave_right, velocity_left, velocity_right, sustain_latch, engine_a4, engine_temperament, loop_playback, playback_speed, last_song_dir, audio_api, wasapi_mode, audio_device. See settings_get.options for allowed values.",
+            "description": "Apply one or more settings live (applies to the UI/main thread and is persisted). Flat object or {\"patch\": {...}}. Keys: language, theme, dark, volume, reverb, sound_source, builtin_engine, preset, nocturne_preset, vst_path, vst_favorite, midi_input, midi_output, midi_input_channel, midi_output_channel, log_midi_in, log_midi_out, context_menu_terminal, auto_play_on_open, show_save_button, show_save_as_button, qwerty, block_system_hotkeys, background_play, show_splash, close_to_tray, show_tray_icon, allow_multiple_instances, sustain_blink, active_note_decay, active_chord_decay, show_log, graphics_quality, ui_scale, render_gpu, keyboard_layout, show_layout, keymap, piano_view, show_piano, key_label_style, active_note_style, chord_display_style, key_signature, octave_left, octave_right, velocity_left, velocity_right, sustain_latch, engine_a4, engine_temperament, loop_playback, playback_speed, last_song_dir, audio_api, wasapi_mode, audio_device. See settings_get.options for allowed values.",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": true
@@ -1025,6 +1025,7 @@ const SETTINGS_KEYS: &[&str] = &[
     "active_chord_decay",
     "show_log",
     "graphics_quality",
+    "ui_scale",
     "render_gpu",
     "keyboard_layout",
     "show_layout",

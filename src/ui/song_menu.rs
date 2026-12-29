@@ -342,7 +342,7 @@ impl kwp {
                 let (_, ms, count) = crate::song::recording_stats();
                 ui.label(
                     egui::RichText::new(format!("● REC {:.1}s · {} events", ms / 1000.0, count))
-                        .size(10.5)
+                        .size(10.5 * self.dialog_scale())
                         .color(pal.accent),
                 );
             }
@@ -372,7 +372,7 @@ impl kwp {
         const META_W: f32 = 420.0;
         const META_H: f32 = 288.0;
         let lang = self.lang;
-        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let s = self.dialog_scale();
         let meta_w = META_W * s;
         let meta_h = META_H * s;
         let viewport_id = egui::ViewportId::from_hash_of("kwpiano-song-meta");
@@ -396,7 +396,7 @@ impl kwp {
     /// Body of the FPM file info window (deferred viewport: own pass).
     fn song_meta_window_ui(&mut self, ui: &mut egui::Ui) {
         crate::probe::window_tick("song-meta");
-        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let s = self.dialog_scale();
         let lang = self.lang;
         let mut ed = match self.song_meta_editor.clone() {
             Some(e) => e,

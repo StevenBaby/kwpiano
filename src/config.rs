@@ -331,6 +331,9 @@ pub struct Config {
     /// Selected user Prelude engine model (file stem in `<data dir>\engine\prelude`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prelude_user_model: Option<String>,
+    /// Manual UI scale factor; `None` = auto (follow window width).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_scale: Option<f32>,
     /// UI language: "system" (default, follow Windows UI language, fallback English),
     /// "zh" (中文) or "en" (English).
     #[serde(default, skip_serializing_if = "Option::is_none")]

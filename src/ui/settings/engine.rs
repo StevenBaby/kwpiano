@@ -42,7 +42,7 @@ impl kwp {
     }
 
     pub(super) fn settings_tab_engine(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
-        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let s = self.dialog_scale();
         let dim = self.pal.dim;
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-engine")
@@ -52,10 +52,10 @@ impl kwp {
                 ui.label(
                     egui::RichText::new(self.lang.pick("引擎设置", "Engine settings")).strong(),
                 );
-                ui.add_space(4.0);
+                ui.add_space(4.0 * s);
                 if ui
                     .add_sized(
-                        [ui.available_width(), 26.0],
+                        [ui.available_width(), 26.0 * s],
                         egui::Button::new(
                             self.lang
                                 .pick("前奏 · 引擎设置…", "Prelude · Engine Settings…"),
@@ -71,7 +71,7 @@ impl kwp {
                 }
                 if ui
                     .add_sized(
-                        [ui.available_width(), 26.0],
+                        [ui.available_width(), 26.0 * s],
                         egui::Button::new(
                             self.lang
                                 .pick("夜曲 · 引擎设置…", "Nocturne · Engine Settings…"),
@@ -95,7 +95,7 @@ impl kwp {
                         "作用于内置引擎 Prelude 与 Nocturne；A4 保持所选频率不变，其余音按律制调整。",
                         "Applies to the built-in Prelude and Nocturne engines; A4 stays at the selected frequency and the other notes follow the temperament.",
                     ))
-                    .size(10.5 * s)
+                    .size(11.0 * s)
                     .color(dim),
                 );
                 ui.add_space(10.0);
@@ -103,23 +103,23 @@ impl kwp {
                 ui.label(egui::RichText::new(self.lang.pick("标准音", "Reference pitch")).strong());
                 let mut a4 = self.engine_a4;
                 ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), 24.0),
+                    egui::vec2(ui.available_width(), 24.0 * s),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
-                        const BOX_W: f32 = 86.0;
-                        const GAP: f32 = 6.0;
+                        let box_w = 86.0 * s;
+                        let gap = 6.0 * s;
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        ui.label(egui::RichText::new("A4 =").size(12.5 * s));
-                        ui.add_space(GAP);
-                        let slider_w = (ui.available_width() - BOX_W - GAP).max(120.0);
+                        ui.label("A4 =");
+                        ui.add_space(gap);
+                        let slider_w = (ui.available_width() - box_w - gap).max(120.0 * s);
                         ui.spacing_mut().slider_width = slider_w;
                         let sr = ui.add_sized(
-                            [slider_w, 22.0],
+                            [slider_w, 22.0 * s],
                             egui::Slider::new(&mut a4, 415.0..=466.0).show_value(false),
                         );
-                        ui.add_space(GAP);
+                        ui.add_space(gap);
                         let dr = ui.add_sized(
-                            [BOX_W, 22.0],
+                            [box_w, 22.0 * s],
                             egui::DragValue::new(&mut a4)
                                 .range(415.0..=466.0)
                                 .speed(0.1)
@@ -182,7 +182,7 @@ impl kwp {
                         "修改后新弹奏的音符生效；Nocturne 会在后台重建引擎，期间可能有短暂静音。",
                         "New notes use the new tuning immediately; Nocturne rebuilds its engine in the background and may be briefly silent.",
                     ))
-                    .size(10.5 * s)
+                    .size(11.0 * s)
                     .color(dim),
                 );
             });

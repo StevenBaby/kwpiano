@@ -3,7 +3,12 @@
 use eframe::egui;
 
 /// Settings → Advanced → MCP section (enable checkbox, bind host/port, links).
-pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: eframe::egui::Color32) {
+pub(crate) fn settings_section_ui(
+    ui: &mut eframe::egui::Ui,
+    zh: bool,
+    dim: eframe::egui::Color32,
+    s: f32,
+) {
     let cfg = crate::config::load();
     let cur = cfg.mcp_port.unwrap_or(0);
     let mut enabled = cur != 0;
@@ -14,7 +19,7 @@ pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: efra
         .unwrap_or_else(|| "127.0.0.1".to_string());
     let pick = |zh_txt: &'static str, en_txt: &'static str| if zh { zh_txt } else { en_txt };
 
-    ui.add_space(10.0);
+    ui.add_space(10.0 * s);
     ui.label(egui::RichText::new("MCP").strong());
     if ui
         .checkbox(&mut enabled, pick("启用 MCP 服务", "Enable MCP server"))
@@ -33,16 +38,16 @@ pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: efra
         ));
         super::server::reconfigure(enabled, &host, port);
     }
-    ui.add_space(4.0);
+    ui.add_space(4.0 * s);
     ui.add_enabled_ui(enabled, |ui| {
         egui::Grid::new("settings-mcp-grid")
             .num_columns(2)
-            .spacing([10.0, 6.0])
+            .spacing([10.0 * s, 6.0 * s])
             .show(ui, |ui| {
-                ui.label(egui::RichText::new(pick("监听地址", "Bind host")).size(11.0));
+                ui.label(egui::RichText::new(pick("监听地址", "Bind host")).size(11.0 * s));
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut host)
-                        .desired_width(160.0)
+                        .desired_width(160.0 * s)
                         .hint_text("127.0.0.1"),
                 );
                 let host_changed = resp.changed();
@@ -60,7 +65,7 @@ pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: efra
                 ));
                 ui.end_row();
 
-                ui.label(egui::RichText::new(pick("端口", "Port")).size(11.0));
+                ui.label(egui::RichText::new(pick("端口", "Port")).size(11.0 * s));
                 let resp = ui.add(
                     egui::DragValue::new(&mut port)
                         .range(1024..=65535)
@@ -103,15 +108,14 @@ pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: efra
         .data_mut(|d| d.get_temp::<(String, bool)>(token_msg_id))
         .unwrap_or((String::new(), false));
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(pick("访问令牌", "Access token")).size(11.0));
+        ui.label(egui::RichText::new(pick("访问令牌", "Access token")).size(11.0 * s));
         ui.add(
             egui::TextEdit::singleline(&mut token_edit)
-                .desired_width(230.0)
-                .font(egui::TextStyle::Monospace)
+                .desired_width(230.0 * s)
+                .font(egui::FontId::monospace(13.0 * s))
                 .hint_text("A-Z a-z 0-9 . _ ~ -"),
         );
-        if ui
-            .small_button(pick("应用", "Apply"))
+        if mcp_small_button(ui, pick("应用", "Apply"), s)
             .on_hover_text(pick(
                 "保存并立即生效；旧链接会失效，请使用下方新链接",
                 "Save and apply immediately; old links stop working, use the new links below",
@@ -131,8 +135,7 @@ pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: efra
                 }
             }
         }
-        if ui
-            .small_button(pick("重新生成", "Regenerate"))
+        if mcp_small_button(ui, pick("重新生成", "Regenerate"), s)
             .on_hover_text(pick(
                 "生成新的随机令牌并立即生效；旧链接会失效",
                 "Generate a new random token and apply it immediately; old links stop working",
@@ -156,25 +159,28 @@ pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: efra
         } else {
             dim
         };
-        ui.label(egui::RichText::new(&token_msg.0).size(10.5).color(color));
+        ui.label(
+            egui::RichText::new(&token_msg.0)
+                .size(11.0 * s)
+                .color(color),
+        );
     }
     token = super::api::token_from_config();
     let dashboard_url = format!("http://{link_host}:{port}/?token={token}");
     let endpoint_url = format!("http://{link_host}:{port}/mcp?token={token}");
-    ui.add_space(4.0);
+    ui.add_space(4.0 * s);
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new(pick("浏览器打开", "Open in browser"))
-                .size(11.0)
+                .size(11.0 * s)
                 .color(dim),
         );
         if enabled {
             ui.hyperlink_to(
-                egui::RichText::new(pick("MCP 控制台 Dashboard", "MCP Dashboard")).size(11.5),
+                egui::RichText::new(pick("MCP 控制台 Dashboard", "MCP Dashboard")).size(11.0 * s),
                 dashboard_url.clone(),
             );
-            if ui
-                .small_button(pick("复制链接", "Copy link"))
+            if mcp_small_button(ui, pick("复制链接", "Copy link"), s)
                 .on_hover_text(pick(
                     "复制带访问令牌的 Dashboard 链接",
                     "Copy the Dashboard link with the access token",
@@ -187,7 +193,7 @@ pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: efra
         } else {
             ui.label(
                 egui::RichText::new(pick("启用 MCP 后可用", "Enable MCP to open"))
-                    .size(11.0)
+                    .size(11.0 * s)
                     .color(dim),
             );
         }
@@ -195,13 +201,12 @@ pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: efra
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new(&endpoint_url)
-                .size(10.5)
+                .size(11.0 * s)
                 .monospace()
                 .color(dim),
         );
         if enabled
-            && ui
-                .small_button(pick("复制地址", "Copy endpoint"))
+            && mcp_small_button(ui, pick("复制地址", "Copy endpoint"), s)
                 .on_hover_text(pick(
                     "复制带访问令牌的 MCP 地址",
                     "Copy the MCP endpoint with the access token",
@@ -217,10 +222,10 @@ pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: efra
             "启用 / 禁用立即生效；修改监听地址 / 端口后结束编辑生效。Dashboard、/api 与 /mcp 均需要访问令牌（此处链接已自带 token），不带 token 直接返回 403。",
             "Enable/disable applies immediately; host/port changes apply when editing ends. Dashboard, /api and /mcp all require the access token (links here include it); requests without a token return 403.",
         ))
-        .size(10.5)
+        .size(11.0 * s)
         .color(dim),
     );
-    ui.add_space(6.0);
+    ui.add_space(6.0 * s);
     let docs_index_url = format!("http://{link_host}:{port}/api/docs/index?token={token}");
     let prompt = if zh {
         format!(
@@ -239,25 +244,24 @@ pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: efra
         };
         ui.label(
             egui::RichText::new(pick("大模型提示词", "LLM prompt"))
-                .size(11.0)
+                .size(11.0 * s)
                 .color(dim),
         );
         egui::Frame::new()
             .fill(ui.style().visuals.extreme_bg_color)
-            .corner_radius(6.0)
-            .inner_margin(8.0)
+            .corner_radius(6.0 * s)
+            .inner_margin(8.0 * s)
             .show(ui, |ui| {
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(&prompt)
-                            .size(11.0)
+                            .size(11.0 * s)
                             .color(prompt_color),
                     )
                     .wrap(),
                 );
-                ui.add_space(4.0);
-                if ui
-                    .small_button(pick("复制提示词", "Copy prompt"))
+                ui.add_space(4.0 * s);
+                if mcp_small_button(ui, pick("复制提示词", "Copy prompt"), s)
                     .on_hover_text(pick(
                         "复制到剪贴板，粘贴给 Claude / ChatGPT / Hermes 等支持 MCP 的客户端",
                         "Copy to clipboard and paste into an MCP-capable client such as Claude / ChatGPT / Hermes",
@@ -269,5 +273,15 @@ pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: efra
                 }
             });
     });
-    ui.add_space(10.0);
+    ui.add_space(10.0 * s);
+}
+
+/// Small button whose text follows the settings dialog scale like the rest of
+/// the MCP section (default small buttons use unscaled class styling).
+fn mcp_small_button(ui: &mut egui::Ui, text: &str, s: f32) -> egui::Response {
+    ui.add(
+        egui::Button::new(egui::RichText::new(text).size(11.0 * s))
+            .small()
+            .min_size(egui::vec2(0.0, 20.0 * s)),
+    )
 }

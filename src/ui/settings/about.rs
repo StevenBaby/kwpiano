@@ -2,6 +2,7 @@ use super::super::*;
 
 impl kwp {
     pub(super) fn settings_tab_about(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
+        let s = self.dialog_scale();
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-about")
             .auto_shrink([false, false])
@@ -36,68 +37,68 @@ impl kwp {
                 };
 
                 ui.vertical_centered(|ui| {
-                    ui.add_space(2.0);
+                    ui.add_space(2.0 * s);
                     ui.add(egui::Image::new(egui::load::SizedTexture::new(
                         tex_id,
-                        egui::vec2(84.0, 84.0),
+                        egui::vec2(84.0 * s, 84.0 * s),
                     )));
-                    ui.add_space(4.0);
+                    ui.add_space(4.0 * s);
                     ui.label(
                         egui::RichText::new("kwpiano")
-                            .size(24.0)
+                            .size(24.0 * s)
                             .strong()
                             .color(pal.accent),
                     );
                     ui.label(
                         egui::RichText::new(format!("{version} · MIDI Piano"))
-                            .size(11.5)
+                            .size(11.0 * s)
                             .color(pal.dim),
                     );
-                    ui.add_space(6.0);
+                    ui.add_space(6.0 * s);
                     ui.label(
                         egui::RichText::new(lang.pick(
                             "用 Rust + egui/glow + cpal + midir 编写的 MIDI 钢琴",
                             "MIDI piano built with Rust + egui/glow + cpal + midir",
                         ))
-                        .size(11.5),
+                        .size(11.0 * s),
                     );
                 });
 
-                ui.add_space(10.0);
+                ui.add_space(10.0 * s);
                 ui.separator();
-                ui.add_space(8.0);
+                ui.add_space(8.0 * s);
 
                 let dashes = |ui: &mut egui::Ui, key: &str, value: &str| {
                     ui.horizontal(|ui| {
                         ui.add_sized(
-                            [92.0, 18.0],
+                            [92.0 * s, 18.0 * s],
                             egui::Label::new(
-                                egui::RichText::new(key).size(11.0).color(pal.dim),
+                                egui::RichText::new(key).size(11.0 * s).color(pal.dim),
                             ),
                         );
                         ui.add(
-                            egui::Label::new(egui::RichText::new(value).size(11.5)).wrap(),
+                            egui::Label::new(egui::RichText::new(value).size(11.0 * s)).wrap(),
                         );
                     });
-                    ui.add_space(3.0);
+                    ui.add_space(3.0 * s);
                 };
 
                 dashes(ui, lang.pick("版本", "Version"), &full_version);
                 ui.horizontal(|ui| {
                     ui.add_sized(
-                        [92.0, 18.0],
+                        [92.0 * s, 18.0 * s],
                         egui::Label::new(
                             egui::RichText::new(lang.pick("项目地址", "Repository"))
-                                .size(11.0)
+                                .size(11.0 * s)
                                 .color(pal.dim),
                         ),
                     );
                     ui.hyperlink_to(
-                        egui::RichText::new(repo).size(11.5),
+                        egui::RichText::new(repo).size(11.0 * s),
                         repo_url,
                     );
                 });
-                ui.add_space(3.0);
+                ui.add_space(3.0 * s);
                 let ui_stack = format!(
                     "Rust · egui / eframe · glow (OpenGL) / wgpu ({})",
                     crate::os::wgpu::wgpu_backend_name()
@@ -126,16 +127,16 @@ impl kwp {
                     "VST3 · VST2 64-bit · VST2 32-bit bridge",
                 );
 
-                ui.add_space(8.0);
+                ui.add_space(8.0 * s);
                 ui.separator();
-                ui.add_space(10.0);
+                ui.add_space(10.0 * s);
                 ui.vertical_centered(|ui| {
                     ui.label(
                         egui::RichText::new(lang.pick(
                             "感谢使用 kwpiano",
                             "Thanks for using kwpiano",
                         ))
-                        .size(11.0)
+                        .size(11.0 * s)
                         .color(pal.dim),
                     );
                 });

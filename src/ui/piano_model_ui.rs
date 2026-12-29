@@ -8,11 +8,12 @@ pub(super) fn model_tab_bar(
     current: NocturneTab,
     id_prefix: &'static str,
     pal: Palette,
+    s: f32,
 ) -> Option<NocturneTab> {
     let mut picked = None;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let font = egui::FontId::proportional(13.0);
+        ui.spacing_mut().item_spacing.x = 4.0 * s;
+        let font = egui::FontId::proportional(13.0 * s);
         for (tab, zh, en) in [
             (NocturneTab::Tone, "音色", "Tone"),
             (NocturneTab::Hammer, "锤击", "Hammer"),
@@ -26,8 +27,8 @@ pub(super) fn model_tab_bar(
                 font.clone(),
                 Color32::PLACEHOLDER,
             );
-            let w = galley.size().x + 16.0;
-            let (_, rect) = ui.allocate_space(egui::vec2(w, 24.0));
+            let w = galley.size().x + 16.0 * s;
+            let (_, rect) = ui.allocate_space(egui::vec2(w, 24.0 * s));
             let id = ui.make_persistent_id(("model-tab", id_prefix, tab as u8));
             let resp = ui
                 .interact(rect, id, Sense::click())
@@ -42,15 +43,15 @@ pub(super) fn model_tab_bar(
             let pt = ui.painter_at(rect);
             let pos = egui::pos2(
                 rect.center().x - galley.size().x * 0.5,
-                rect.center().y - galley.size().y * 0.5 - 1.0,
+                rect.center().y - galley.size().y * 0.5 - 1.0 * s,
             );
             pt.galley(pos, galley, color);
             if active {
                 let line = egui::Rect::from_min_size(
-                    egui::pos2(rect.left() + 6.0, rect.bottom() - 2.0),
-                    egui::vec2(rect.width() - 12.0, 2.0),
+                    egui::pos2(rect.left() + 6.0 * s, rect.bottom() - 2.0 * s),
+                    egui::vec2(rect.width() - 12.0 * s, 2.0 * s),
                 );
-                pt.rect_filled(line, cr(1.0), pal.accent);
+                pt.rect_filled(line, cr(1.0 * s), pal.accent);
             }
             if resp.clicked() && !active {
                 picked = Some(tab);
@@ -68,29 +69,30 @@ pub(super) fn model_slider(
     decimals: usize,
     scale: f64,
     pal: Palette,
+    s: f32,
 ) -> (bool, bool) {
-    const BOX_W: f32 = 54.0;
-    const GAP: f32 = 6.0;
+    let box_w = 54.0 * s;
+    let gap = 6.0 * s;
     let row_w = ui.available_width();
-    let slider_w = (row_w - BOX_W - GAP).max(120.0);
+    let slider_w = (row_w - box_w - gap).max(120.0 * s);
     let mut changed = false;
     let mut finished = false;
     let mut shown = *value * scale;
-    ui.label(egui::RichText::new(label).size(11.5).color(pal.text));
+    ui.label(egui::RichText::new(label).size(11.5 * s).color(pal.text));
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.spacing_mut().slider_width = slider_w;
         let sr = ui.add_sized(
-            [slider_w, 22.0],
+            [slider_w, 22.0 * s],
             egui::Slider::new(&mut shown, range.clone()).show_value(false),
         );
         changed |= sr.changed();
         finished |= sr.drag_stopped() || sr.clicked() || sr.lost_focus();
-        ui.add_space(GAP);
+        ui.add_space(gap);
         ui.spacing_mut().button_padding = egui::vec2(2.0, 0.0);
         let dr = ui
             .allocate_ui_with_layout(
-                egui::vec2(BOX_W, 22.0),
+                egui::vec2(box_w, 22.0 * s),
                 egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
                 |ui| {
                     ui.add(
@@ -98,7 +100,7 @@ pub(super) fn model_slider(
                             .range(range.clone())
                             .speed(0.5)
                             .fixed_decimals(decimals)
-                            .min_size(egui::vec2(BOX_W, 18.0)),
+                            .min_size(egui::vec2(box_w, 18.0 * s)),
                     )
                 },
             )
@@ -119,6 +121,7 @@ pub(super) fn model_controls(
     tab: NocturneTab,
     m: &mut PianoModel,
     pal: Palette,
+    s: f32,
 ) -> (bool, bool) {
     let mut sb = m.soundboard.unwrap_or_default();
     let mut changed = false;
@@ -133,6 +136,7 @@ pub(super) fn model_controls(
                 $dec,
                 $scale,
                 pal,
+                s,
             );
             changed |= c;
             finished |= f;
@@ -145,10 +149,10 @@ pub(super) fn model_controls(
                     "相对当前模型的整体音色偏移：负值更柔和/短/近，正值更明亮/长/开阔；0 为原值。",
                     "Musician's offsets on top of the current model: negative is softer/shorter/closer, positive brighter/longer/roomier; 0 keeps the preset.",
                 ))
-                .size(10.0)
+                .size(11.0 * s)
                 .color(pal.dim),
             );
-            ui.add_space(4.0);
+            ui.add_space(4.0 * s);
             row!(ui, m.macros.tone, "明亮度", "Tone", -1.0, 1.0, 0, 100.0);
             row!(ui, m.macros.touch, "触键动态", "Touch", -1.0, 1.0, 0, 100.0);
             row!(
@@ -214,7 +218,7 @@ pub(super) fn model_controls(
                 0,
                 100.0
             );
-            ui.add_space(6.0);
+            ui.add_space(6.0 * s);
             if ui
                 .button(lang.pick("清零所有音色偏移", "Reset tone offsets"))
                 .clicked()
@@ -577,6 +581,7 @@ pub(super) fn model_controls(
                     0,
                     1.0,
                     pal,
+                    s,
                 );
                 if c {
                     m.losses.wound_until = wu.round().clamp(21.0, 60.0) as u8;
@@ -973,7 +978,7 @@ pub(super) fn model_controls(
                                             "音板结构为求构建速度用 2cm/3kHz 的较粗 FEM 网格；f_max 调高后重建会更慢。",
                                             "The board uses a coarser 2 cm / 3 kHz FEM grid for startup speed; raising f_max makes rebuilds slower.",
                                         ))
-                                        .size(10.0)
+                                        .size(11.0 * s)
                                         .color(pal.dim),
                                     );
         }

@@ -32,7 +32,7 @@ impl kwp {
             let viewport_id = egui::ViewportId::from_hash_of("kwpiano-log");
             // The Terminal window scales with the main UI (`s`): its sizes and
             // fonts are written for s = 1 (same as Settings).
-            let s = crate::os::ui::dialog_scale(self.ui_scale);
+            let s = self.dialog_scale();
             let log_w = 600.0 * s;
             let log_h = 340.0 * s;
             let mut builder = egui::ViewportBuilder::default()
@@ -56,7 +56,7 @@ impl kwp {
     /// Body of the Terminal window (deferred viewport: own pass).
     fn log_window_ui(&mut self, ui: &mut egui::Ui) {
         crate::probe::window_tick("log");
-        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let s = self.dialog_scale();
         let mut close_requested = false;
         let pal = self.pal;
         let lang = self.lang;

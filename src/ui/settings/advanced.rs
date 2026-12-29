@@ -2,6 +2,7 @@ use super::super::*;
 
 impl kwp {
     pub(super) fn settings_tab_advanced(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
+        let s = self.dialog_scale();
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-advanced")
             .auto_shrink([false, false])
@@ -24,8 +25,13 @@ impl kwp {
                     crate::log::log(format!("context menu terminal: {on}"));
                 }
                 #[cfg(feature = "mcp")]
-                crate::mcp::settings_section_ui(ui, matches!(self.lang, UiLang::Zh), self.pal.dim);
-                ui.add_space(10.0);
+                crate::mcp::settings_section_ui(
+                    ui,
+                    matches!(self.lang, UiLang::Zh),
+                    self.pal.dim,
+                    s,
+                );
+                ui.add_space(10.0 * s);
                 // Worker thread vs main thread plug-in loading (where the
                 // platform's VST editor host supports both).
                 if crate::os::vst::async_load_option() {
@@ -93,7 +99,7 @@ impl kwp {
                     }
                     crate::log::log(format!("MIDI OUT log: {on}"));
                 }
-                ui.add_space(8.0);
+                ui.add_space(8.0 * s);
             });
     }
 }

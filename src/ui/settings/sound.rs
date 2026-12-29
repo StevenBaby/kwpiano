@@ -2,7 +2,7 @@ use super::super::*;
 
 impl kwp {
     pub(super) fn settings_tab_sound(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
-        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let s = self.dialog_scale();
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-sound")
             .auto_shrink([false, false])
@@ -38,7 +38,7 @@ impl kwp {
                 let dim_col = self.pal.dim;
                 let sound_resp = ui
                     .add_sized(
-                        [ui.available_width(), 26.0],
+                        [ui.available_width(), 26.0 * s],
                         egui::Button::new(self.sound_label()),
                     )
                     .on_hover_text(self.lang.pick("单击选择音色", "Click to choose a sound"));
@@ -48,7 +48,7 @@ impl kwp {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         ui.label(
                             egui::RichText::new(self.lang.pick("内置音色", "Built-in sounds"))
-                                .size(10.5 * s)
+                                .size(11.0 * s)
                                 .color(dim_col),
                         );
                         ui.menu_button(self.lang.pick("前奏", "Prelude"), |ui| {
@@ -164,7 +164,7 @@ impl kwp {
                         ui.separator();
                         ui.label(
                             egui::RichText::new(self.lang.pick("系统音色", "System sounds"))
-                                .size(10.5 * s)
+                                .size(11.0 * s)
                                 .color(dim_col),
                         );
                         let gs_label = crate::ui::gs_display_name();
@@ -175,7 +175,7 @@ impl kwp {
                         ui.separator();
                         ui.label(
                             egui::RichText::new(self.lang.pick("插件音色", "Plugin sounds"))
-                                .size(10.5 * s)
+                                .size(11.0 * s)
                                 .color(dim_col),
                         );
                         if let Some(name) = &vst_row_name {
@@ -285,7 +285,7 @@ impl kwp {
                                 UiLang::Zh => format!("GS 音源：{st_disp}"),
                                 UiLang::En => format!("GS synth: {st_disp}"),
                             })
-                            .size(10.5 * s)
+                            .size(11.0 * s)
                             .color(self.pal.dim),
                         );
                     }
@@ -310,7 +310,7 @@ impl kwp {
                                     UiLang::Zh => format!("正在加载 {name}…"),
                                     UiLang::En => format!("Loading {name}…"),
                                 })
-                                .size(10.5 * s)
+                                .size(11.0 * s)
                                 .color(dim_col),
                             );
                         });
@@ -325,12 +325,12 @@ impl kwp {
                                 inst.kind_badge(),
                                 inst.sample_rate()
                             ))
-                            .size(10.5 * s)
+                            .size(11.0 * s)
                             .color(dim_col),
                         );
                     }
                     if let Some(err) = &self.vst_error {
-                        ui.label(egui::RichText::new(err).size(10.5 * s).color(self.pal.red));
+                        ui.label(egui::RichText::new(err).size(11.0 * s).color(self.pal.red));
                     }
                     let has_editor = inst.as_ref().is_some_and(|i| i.has_editor());
                     let mut toggle_editor = false;
@@ -368,24 +368,24 @@ impl kwp {
                 let mut vol_pct = self.volume * 100.0;
                 let mut vol_changed = false;
                 let mut vol_finished = false;
-                const VOL_BOX_W: f32 = 50.0;
-                const VOL_GAP: f32 = 6.0;
+                let vol_box_w = 50.0 * s;
+                let vol_gap = 6.0 * s;
                 let vol_row_w = ui.available_width();
-                let vol_slider_w = (vol_row_w - VOL_BOX_W - VOL_GAP).max(120.0);
+                let vol_slider_w = (vol_row_w - vol_box_w - vol_gap).max(120.0 * s);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     ui.spacing_mut().slider_width = vol_slider_w;
                     let slider = egui::Slider::new(&mut vol_pct, 0.0..=100.0).show_value(false);
-                    let sr = ui.add_sized([vol_slider_w, 22.0], slider);
+                    let sr = ui.add_sized([vol_slider_w, 22.0 * s], slider);
                     if sr.changed() {
                         vol_changed = true;
                     }
                     if sr.drag_stopped() || sr.clicked() {
                         vol_finished = true;
                     }
-                    ui.add_space(VOL_GAP);
+                    ui.add_space(vol_gap);
                     let dr =
-                        fixed_value_box(ui, &mut vol_pct, 0.0..=100.0, 0.5, 1, VOL_BOX_W, 22.0);
+                        fixed_value_box(ui, &mut vol_pct, 0.0..=100.0, 0.5, 1, vol_box_w, 22.0 * s);
                     if dr.changed() {
                         vol_changed = true;
                     }
@@ -414,10 +414,10 @@ impl kwp {
                 let mut rv_pct = self.reverb * 100.0;
                 let mut rv_changed = false;
                 let mut rv_finished = false;
-                const REV_BOX_W: f32 = 50.0;
-                const REV_GAP: f32 = 6.0;
+                let rev_box_w = 50.0 * s;
+                let rev_gap = 6.0 * s;
                 let rev_row_w = ui.available_width();
-                let rev_slider_w = (rev_row_w - REV_BOX_W - REV_GAP).max(120.0);
+                let rev_slider_w = (rev_row_w - rev_box_w - rev_gap).max(120.0 * s);
                 ui.horizontal(|ui| {
                     // Flush left/right: no automatic item spacing, and
                     // set slider_width so the rail fills its whole slot
@@ -425,18 +425,18 @@ impl kwp {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     ui.spacing_mut().slider_width = rev_slider_w;
                     let slider = egui::Slider::new(&mut rv_pct, 0.0..=200.0).show_value(false);
-                    let sr = ui.add_sized([rev_slider_w, 22.0], slider);
+                    let sr = ui.add_sized([rev_slider_w, 22.0 * s], slider);
                     if sr.changed() {
                         rv_changed = true;
                     }
                     if sr.drag_stopped() || sr.clicked() {
                         rv_finished = true;
                     }
-                    ui.add_space(REV_GAP);
+                    ui.add_space(rev_gap);
                     ui.spacing_mut().button_padding = egui::vec2(2.0, 0.0);
                     let dr = ui
                         .allocate_ui_with_layout(
-                            Vec2::new(REV_BOX_W, 22.0),
+                            Vec2::new(rev_box_w, 22.0 * s),
                             egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
                             |ui| {
                                 ui.add(
@@ -444,7 +444,7 @@ impl kwp {
                                         .range(0.0..=200.0)
                                         .speed(0.5)
                                         .fixed_decimals(1)
-                                        .min_size(egui::vec2(REV_BOX_W, 18.0)),
+                                        .min_size(egui::vec2(rev_box_w, 18.0 * s)),
                                 )
                             },
                         )
@@ -475,7 +475,7 @@ impl kwp {
                         "100 = 各音色默认混响湿度，0 = 关闭",
                         "100 = each preset's default reverb, 0 = off",
                     ))
-                    .size(10.0 * s)
+                    .size(11.0 * s)
                     .color(self.pal.dim),
                 );
                 ui.separator();

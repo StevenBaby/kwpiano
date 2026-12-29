@@ -333,7 +333,7 @@ impl kwp {
             return;
         }
         let lang = self.lang;
-        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let s = self.dialog_scale();
         let viewport_id = egui::ViewportId::from_hash_of("Prelude");
         let mut builder = egui::ViewportBuilder::default()
             .with_title(lang.pick("前奏", "Prelude"))
@@ -355,7 +355,7 @@ impl kwp {
     /// Body of the Prelude window (deferred viewport: own pass).
     fn prelude_window_ui(&mut self, ui: &mut egui::Ui) {
         crate::probe::window_tick("prelude");
-        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let s = self.dialog_scale();
         let mut close_requested = false;
         let lang = self.lang;
         let pal = self.pal;

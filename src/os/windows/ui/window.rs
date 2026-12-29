@@ -30,7 +30,8 @@ fn raise_viewport(ctx: &eframe::egui::Context, key: &str) {
 }
 
 /// Scale for secondary windows/dialogs. On Windows keep the original fixed
-/// 1x layout (matching v0.3.0); the main window scales separately.
-pub fn dialog_scale(_main_ui_scale: f32) -> f32 {
-    1.0
+/// 1x layout in auto mode (matching v0.3.0); when the user picks an explicit
+/// UI scale, scale dialogs with the main UI too.
+pub fn dialog_scale(main_ui_scale: f32, manual: bool) -> f32 {
+    if manual { main_ui_scale } else { 1.0 }
 }

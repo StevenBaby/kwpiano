@@ -8,8 +8,9 @@ fn preset_group_header(
     label: &str,
     count: usize,
     collapsed: bool,
+    s: f32,
 ) -> bool {
-    let h = 24.0;
+    let h = 24.0 * s;
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), h));
     let resp = ui
         .interact(
@@ -25,37 +26,44 @@ fn preset_group_header(
     } else {
         rgba(pal.text, 9)
     };
-    p.rect_filled(rect, cr(4.0), bg);
+    p.rect_filled(rect, cr(4.0 * s), bg);
     let tri_color = if hovered { pal.text } else { pal.dim };
-    let cx = rect.left() + 12.0;
+    let cx = rect.left() + 12.0 * s;
     let cy = rect.center().y;
     let tri = if collapsed {
         vec![
-            egui::pos2(cx - 3.5, cy - 4.0),
-            egui::pos2(cx + 4.0, cy),
-            egui::pos2(cx - 3.5, cy + 4.0),
+            egui::pos2(cx - 3.5 * s, cy - 4.0 * s),
+            egui::pos2(cx + 4.0 * s, cy),
+            egui::pos2(cx - 3.5 * s, cy + 4.0 * s),
         ]
     } else {
         vec![
-            egui::pos2(cx - 4.0, cy - 3.0),
-            egui::pos2(cx + 4.0, cy - 3.0),
-            egui::pos2(cx, cy + 4.0),
+            egui::pos2(cx - 4.0 * s, cy - 3.0 * s),
+            egui::pos2(cx + 4.0 * s, cy - 3.0 * s),
+            egui::pos2(cx, cy + 4.0 * s),
         ]
     };
     p.add(egui::Shape::convex_polygon(tri, tri_color, Stroke::NONE));
     p.text(
-        egui::pos2(rect.left() + 23.0, cy),
+        egui::pos2(rect.left() + 23.0 * s, cy),
         egui::Align2::LEFT_CENTER,
         format!("{label} ({count})"),
-        FontId::proportional(11.5),
+        FontId::proportional(11.5 * s),
         pal.text,
     );
     resp.clicked()
 }
 
 /// VST-manager-style preset row: hover fill, accent bar for the active item.
-fn preset_row(ui: &mut egui::Ui, pal: Palette, id_key: &str, label: &str, selected: bool) -> bool {
-    let row_h = 26.0;
+fn preset_row(
+    ui: &mut egui::Ui,
+    pal: Palette,
+    id_key: &str,
+    label: &str,
+    selected: bool,
+    s: f32,
+) -> bool {
+    let row_h = 26.0 * s;
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), row_h));
     let resp = ui
         .interact(
@@ -73,17 +81,17 @@ fn preset_row(ui: &mut egui::Ui, pal: Palette, id_key: &str, label: &str, select
         Color32::TRANSPARENT
     };
     if bg != Color32::TRANSPARENT {
-        ui.painter().rect_filled(rect, cr(4.0), bg);
+        ui.painter().rect_filled(rect, cr(4.0 * s), bg);
     }
     if selected {
-        let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
-        ui.painter().rect_filled(bar, cr(1.5), pal.accent);
+        let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0 * s, rect.height()));
+        ui.painter().rect_filled(bar, cr(1.5 * s), pal.accent);
     }
     ui.painter().text(
-        egui::pos2(rect.left() + 24.0, rect.center().y),
+        egui::pos2(rect.left() + 24.0 * s, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        FontId::proportional(12.5),
+        FontId::proportional(12.5 * s),
         if selected { pal.accent } else { pal.text },
     );
     resp.clicked()
@@ -527,6 +535,8 @@ impl kwp {
         }
         let lang = self.lang;
         let pal = self.pal;
+        let s = self.dialog_scale();
+        let win_w = 340.0 * s;
         let mut st = self.keymap_dialog.clone().unwrap();
         let mut preset_expanded = self.keymap_preset_expanded.clone();
         let mut auto_apply = self.keymap_auto_apply;
@@ -544,18 +554,21 @@ impl kwp {
         .id(egui::Id::unique("kwpiano-keymap-edit-dialog"))
         .collapsible(false)
         .resizable(false)
-        .default_width(340.0)
+        .default_width(win_w)
+        .min_width(win_w)
+        .max_width(win_w)
         .default_pos(Pos2::new(420.0, 240.0));
         if let Some(pos) = self.keymap_dialog_move_to.take() {
             win = win.current_pos(pos);
         }
         win.show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = 5.0;
+            ui.set_width(win_w);
+            ui.spacing_mut().item_spacing.y = 5.0 * s;
 
             // Standard tab bar matching the Settings window style.
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let tab_font = egui::FontId::proportional(13.0);
+                ui.spacing_mut().item_spacing.x = 6.0 * s;
+                let tab_font = egui::FontId::proportional(13.0 * s);
                 for (tab, zh, en) in [
                     (KeyEditorTab::Note, "音符", "Note"),
                     (KeyEditorTab::Preset, "预设", "Preset"),
@@ -568,8 +581,8 @@ impl kwp {
                         tab_font.clone(),
                         Color32::PLACEHOLDER,
                     );
-                    let w = galley.size().x + 14.0;
-                    let (_, rect) = ui.allocate_space(egui::vec2(w, 26.0));
+                    let w = galley.size().x + 14.0 * s;
+                    let (_, rect) = ui.allocate_space(egui::vec2(w, 26.0 * s));
                     let tab_id = ui.make_persistent_id(("keyedit-tab", tab as u8));
                     let resp = ui
                         .interact(rect, tab_id, Sense::click())
@@ -584,15 +597,15 @@ impl kwp {
                     let pt = ui.painter_at(rect);
                     let pos = egui::pos2(
                         rect.center().x - galley.size().x * 0.5,
-                        rect.center().y - galley.size().y * 0.5 - 1.0,
+                        rect.center().y - galley.size().y * 0.5 - 1.0 * s,
                     );
                     pt.galley(pos, galley, color);
                     if active {
                         let line = egui::Rect::from_min_size(
-                            egui::pos2(rect.left() + 6.0, rect.bottom() - 3.0),
-                            egui::vec2(rect.width() - 12.0, 2.0),
+                            egui::pos2(rect.left() + 6.0 * s, rect.bottom() - 3.0 * s),
+                            egui::vec2(rect.width() - 12.0 * s, 2.0 * s),
                         );
-                        pt.rect_filled(line, cr(1.0), pal.accent);
+                        pt.rect_filled(line, cr(1.0 * s), pal.accent);
                     }
                     if resp.clicked() && !active {
                         st.tab = tab;
@@ -604,21 +617,21 @@ impl kwp {
                     }
                 }
             });
-            ui.add_space(2.0);
+            ui.add_space(2.0 * s);
             ui.separator();
-            ui.add_space(8.0);
+            ui.add_space(8.0 * s);
 
             // Fixed-height content area so switching tabs does not resize the
             // dialog (avoids the window jumping between tabs).
-            const CONTENT_H: f32 = 202.0;
+            let content_h = 202.0 * s;
             ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), CONTENT_H),
+                egui::vec2(ui.available_width(), content_h),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| match st.tab {
                     KeyEditorTab::Note => {
                         form_label(ui, lang.pick("音符", "Note"));
                         ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.spacing_mut().item_spacing.x = 4.0 * s;
                             for (i, n) in
                                 ["1", "2", "3", "4", "5", "6", "7"].into_iter().enumerate()
                             {
@@ -630,7 +643,7 @@ impl kwp {
                         });
                         form_label(ui, lang.pick("升降记号", "Accidental"));
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.spacing_mut().item_spacing.x = 4.0 * s;
                             for (val, zh, en) in [
                                 (0i8, "无", "Natural"),
                                 (1, "# (升)", "# (sharp)"),
@@ -647,7 +660,7 @@ impl kwp {
                         });
                         form_label(ui, lang.pick("八度", "Octave"));
                         ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 3.0;
+                            ui.spacing_mut().item_spacing.x = 3.0 * s;
                             // FreePiano numbered mode displays octave as -4..+4
                             // (scientific octave 0..8, middle C octave 4 = 0).
                             for o in 0..=8 {
@@ -665,7 +678,7 @@ impl kwp {
                         });
                         form_label(ui, lang.pick("通道", "Channel"));
                         ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.spacing_mut().item_spacing.x = 4.0 * s;
                             for ch in 0..crate::keys::CHANNELS as u8 {
                                 if ui
                                     .selectable_label(st.channel == ch, format!("{ch}"))
@@ -681,7 +694,7 @@ impl kwp {
                                 "也可以直接点击下方钢琴键盘选择音符",
                                 "You can also click a key on the piano below to pick the note",
                             ))
-                            .size(10.0)
+                            .size(11.0 * s)
                             .color(pal.dim),
                         );
                     }
@@ -690,9 +703,9 @@ impl kwp {
                         egui::ScrollArea::vertical()
                             .id_salt("keyedit-preset-list")
                             .auto_shrink([false, false])
-                            .max_height(CONTENT_H)
+                            .max_height(content_h)
                             .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.spacing_mut().item_spacing.y = 2.0 * s;
                                 for &(gzh, gen_label) in KEY_PRESET_GROUPS {
                                     let group_label = lang.pick(gzh, gen_label);
                                     let count =
@@ -705,6 +718,7 @@ impl kwp {
                                         group_label,
                                         count,
                                         collapsed,
+                                        s,
                                     ) {
                                         toggle_group = Some(gzh.to_string());
                                     }
@@ -722,6 +736,7 @@ impl kwp {
                                             &format!("{gzh}|{}", p.zh),
                                             lang.pick(p.zh, p.en),
                                             sel,
+                                            s,
                                         ) {
                                             st.preset_idx = i;
                                             st.mode = KeyEditorMode::Preset;
@@ -744,7 +759,7 @@ impl kwp {
                                 "勾选后：修改音符、预设立即生效，无需再点应用",
                                 "When checked, note and preset changes apply immediately without pressing Apply",
                             ))
-                            .size(10.0)
+                            .size(11.0 * s)
                             .color(pal.dim),
                         );
                     }
@@ -794,7 +809,7 @@ impl kwp {
                     st.key_label,
                     binding_text
                 ))
-                .size(10.5)
+                .size(11.0 * s)
                 .color(pal.accent),
             );
 

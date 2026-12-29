@@ -2,7 +2,7 @@ use super::super::*;
 
 impl kwp {
     pub(super) fn settings_tab_audio(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
-        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let s = self.dialog_scale();
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-audio")
             .auto_shrink([false, false])
@@ -148,8 +148,8 @@ impl kwp {
                     ui.horizontal(|ui| {
                         form_label(ui, self.lang.pick("驱动设置", "Driver panel"));
                         let w = ui.available_width();
-                        let btn =
-                            egui::Button::new("ASIO Configuration").min_size(egui::vec2(w, 24.0));
+                        let btn = egui::Button::new("ASIO Configuration")
+                            .min_size(egui::vec2(w, 24.0 * s));
                         if ui.add_enabled(self.audio.running, btn).clicked() {
                             open_panel = true;
                         }
@@ -179,7 +179,7 @@ impl kwp {
                                 self.audio.sample_rate, self.audio.channels, frames, ms
                             ),
                         })
-                        .size(10.5 * s)
+                        .size(11.0 * s)
                         .color(self.pal.dim),
                     );
                 } else if !self.audio.error_text.is_empty() {
@@ -188,7 +188,7 @@ impl kwp {
                             UiLang::Zh => format!("输出失败：{}", self.audio.error_text),
                             UiLang::En => format!("Output failed: {}", self.audio.error_text),
                         })
-                        .size(10.5 * s)
+                        .size(11.0 * s)
                         .color(self.pal.red),
                     );
                 }
@@ -197,7 +197,7 @@ impl kwp {
     }
 
     pub(super) fn settings_tab_midi(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
-        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let s = self.dialog_scale();
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-midi")
             .auto_shrink([false, false])
@@ -324,7 +324,7 @@ impl kwp {
                             UiLang::Zh => format!("MIDI 输出连接失败：{err}"),
                             UiLang::En => format!("MIDI output failed: {err}"),
                         })
-                        .size(10.5 * s)
+                        .size(11.0 * s)
                         .color(self.pal.red),
                     );
                 }

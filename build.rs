@@ -22,6 +22,9 @@ fn main() {
 
 /// Build metadata exposed to the crate as `option_env!(...)` values.
 fn emit_build_info() {
+    // Re-run when the source tree changes so plain `cargo fast` on Linux
+    // (without build.ps1's KWPIANO_BUILD_TIME) does not keep a stale label.
+    println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-env-changed=KWPIANO_BUILD_TIME");
     // Cargo reports PROFILE="release" for any profile that inherits release
     // (`--profile fast` looks like release there), so read the profile

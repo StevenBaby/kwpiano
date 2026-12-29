@@ -200,7 +200,7 @@ impl kwp {
     /// Nocturne runs on the full physical-modelling backend, with
     /// the Concert / Studio / Warm / Custom preset set and all model controls.
     pub(super) fn nocturne_window(&mut self, ctx: &egui::Context) {
-        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let s = self.dialog_scale();
         if !self.show_nocturne {
             return;
         }
@@ -226,7 +226,7 @@ impl kwp {
     /// Body of the Nocturne window (deferred viewport: own pass).
     fn nocturne_window_ui(&mut self, ui: &mut egui::Ui) {
         crate::probe::window_tick("nocturne");
-        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let s = self.dialog_scale();
         let lang = self.lang;
         let mut close_requested = false;
         let pal = self.pal;
@@ -392,23 +392,23 @@ impl kwp {
                     }
                     ui.add_space(8.0);
                     if let Some(tab) =
-                        model_tab_bar(ui, lang, self.nocturne_tab, "nocturne", pal)
+                        model_tab_bar(ui, lang, self.nocturne_tab, "nocturne", pal, s)
                     {
                         self.nocturne_tab = tab;
                     }
                     ui.separator();
-                    ui.add_space(2.0);
+                    ui.add_space(2.0 * s);
 
                     let mut m = self.active_nocturne_model();
                     let mut changed = false;
                     let mut finished = false;
-                    let scroll_h = (ui.available_height() - 88.0).max(160.0);
+                    let scroll_h = (ui.available_height() - 88.0 * s).max(160.0 * s);
                     egui::ScrollArea::vertical()
                         .max_height(scroll_h)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             let (c, f) =
-                                model_controls(ui, lang, self.nocturne_tab, &mut m, pal);
+                                model_controls(ui, lang, self.nocturne_tab, &mut m, pal, s);
                             changed |= c;
                             finished |= f;
                         });

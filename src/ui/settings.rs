@@ -45,7 +45,7 @@ impl kwp {
         if self.show_settings {
             // The settings window scales with the main UI (`s`), like the
             // panels: its sizes and fonts are written for s = 1.
-            let s = crate::os::ui::dialog_scale(self.ui_scale);
+            let s = self.dialog_scale();
             let set_w = SETTINGS_W * s;
             let set_h = SETTINGS_H * s;
             let viewport_id = egui::ViewportId::from_hash_of("kwpiano-settings");
@@ -71,7 +71,7 @@ impl kwp {
     /// so it keeps working even when the main window is covered/hidden).
     fn settings_window_ui(&mut self, ui: &mut egui::Ui) {
         crate::probe::window_tick("settings");
-        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let s = self.dialog_scale();
         let mut close_requested = false;
         {
             if ui.ctx().input(|i| i.viewport().close_requested()) {

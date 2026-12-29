@@ -50,16 +50,16 @@ fn vst_plain_row(e: &VstEntry) -> VstListRow<'_> {
     }
 }
 
-fn vst_badge_width(ui: &egui::Ui) -> f32 {
+fn vst_badge_width(ui: &egui::Ui, s: f32) -> f32 {
     ui.painter()
         .layout_no_wrap(
             "VST2 32".to_string(),
-            FontId::monospace(9.5),
+            FontId::monospace(9.5 * s),
             Color32::PLACEHOLDER,
         )
         .size()
         .x
-        + 10.0
+        + 10.0 * s
 }
 
 fn vst_list_context_menu(
@@ -104,8 +104,9 @@ fn vst_list_row(
     fav_dragging: bool,
     fav_drag_start: &mut Option<String>,
     fav_row_rects: &mut Vec<(String, egui::Rect)>,
+    s: f32,
 ) -> bool {
-    let row_h = 28.0;
+    let row_h = 28.0 * s;
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), row_h));
     let row_id =
         ui.make_persistent_id(("vst-entry", e.path.clone(), favorite_id.map(str::to_string)));
@@ -140,17 +141,17 @@ fn vst_list_row(
         Color32::TRANSPARENT
     };
     if bg != Color32::TRANSPARENT {
-        ui.painter().rect_filled(rect, cr(4.0), bg);
+        ui.painter().rect_filled(rect, cr(4.0 * s), bg);
     }
     if selected {
-        let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
-        ui.painter().rect_filled(bar, cr(1.5), pal.accent);
+        let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0 * s, rect.height()));
+        ui.painter().rect_filled(bar, cr(1.5 * s), pal.accent);
     }
     if fav_dragging {
         ui.painter().rect_stroke(
-            rect.shrink(0.5),
-            cr(4.0),
-            Stroke::new(1.5, pal.accent),
+            rect.shrink(0.5 * s),
+            cr(4.0 * s),
+            Stroke::new(1.5 * s, pal.accent),
             StrokeKind::Inside,
         );
     } else if fav_drag_active
@@ -159,16 +160,16 @@ fn vst_list_row(
         && rect.contains(pos)
     {
         let y = if pos.y >= rect.center().y {
-            rect.bottom() - 1.0
+            rect.bottom() - 1.0 * s
         } else {
-            rect.top() + 1.0
+            rect.top() + 1.0 * s
         };
         ui.painter().line_segment(
             [
-                egui::pos2(rect.left() + 3.0, y),
-                egui::pos2(rect.right() - 3.0, y),
+                egui::pos2(rect.left() + 3.0 * s, y),
+                egui::pos2(rect.right() - 3.0 * s, y),
             ],
-            Stroke::new(2.0, pal.accent),
+            Stroke::new(2.0 * s, pal.accent),
         );
     }
     let badge_color = match e.format.badge() {
@@ -177,8 +178,8 @@ fn vst_list_row(
         _ => pal.purple,
     };
     let mut inner = rect;
-    inner.min.x += 10.0 + indent;
-    inner.max.x -= if enabled { 30.0 } else { 10.0 };
+    inner.min.x += 10.0 * s + indent;
+    inner.max.x -= if enabled { 30.0 * s } else { 10.0 * s };
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(inner)
@@ -186,18 +187,19 @@ fn vst_list_row(
         |ui| {
             let badge_galley = ui.painter().layout_no_wrap(
                 e.format.badge().to_string(),
-                FontId::monospace(9.5),
+                FontId::monospace(9.5 * s),
                 Color32::PLACEHOLDER,
             );
-            let (badge_rect, _) = ui.allocate_exact_size(egui::vec2(badge_w, 18.0), Sense::hover());
+            let (badge_rect, _) =
+                ui.allocate_exact_size(egui::vec2(badge_w, 18.0 * s), Sense::hover());
             let p = ui.painter();
             let badge_alpha = if enabled { 32 } else { 14 };
             let stroke_alpha = if enabled { 160 } else { 70 };
-            p.rect_filled(badge_rect, cr(4.0), rgba(badge_color, badge_alpha));
+            p.rect_filled(badge_rect, cr(4.0 * s), rgba(badge_color, badge_alpha));
             p.rect_stroke(
                 badge_rect,
-                cr(4.0),
-                Stroke::new(1.0, rgba(badge_color, stroke_alpha)),
+                cr(4.0 * s),
+                Stroke::new(1.0 * s, rgba(badge_color, stroke_alpha)),
                 StrokeKind::Inside,
             );
             p.galley(
@@ -212,11 +214,11 @@ fn vst_list_row(
                     rgba(badge_color, 110)
                 },
             );
-            ui.add_space(4.0);
+            ui.add_space(4.0 * s);
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(display_name.to_string())
-                        .size(13.0)
+                        .size(13.0 * s)
                         .color(if enabled { pal.text } else { pal.dim }),
                 )
                 .truncate()
@@ -226,8 +228,8 @@ fn vst_list_row(
     );
     let mut star_clicked = false;
     if enabled {
-        let star_center = egui::pos2(rect.right() - 15.0, rect.center().y);
-        let star_rect = egui::Rect::from_center_size(star_center, egui::vec2(22.0, 22.0));
+        let star_center = egui::pos2(rect.right() - 15.0 * s, rect.center().y);
+        let star_rect = egui::Rect::from_center_size(star_center, egui::vec2(22.0 * s, 22.0 * s));
         let star_resp = ui
             .interact(
                 star_rect,
@@ -247,7 +249,7 @@ fn vst_list_row(
             star_center,
             egui::Align2::CENTER_CENTER,
             if favorite { "★" } else { "☆" },
-            FontId::proportional(13.0),
+            FontId::proportional(13.0 * s),
             star_color,
         );
         if star_resp.clicked() {
@@ -317,8 +319,9 @@ fn vst_group_header(
     lang: UiLang,
     collapse_all: &mut bool,
     expand_all: &mut bool,
+    s: f32,
 ) -> bool {
-    let h = 26.0;
+    let h = 26.0 * s;
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), h));
     let resp = ui
         .interact(
@@ -335,27 +338,27 @@ fn vst_group_header(
     } else {
         rgba(pal.text, 9)
     };
-    p.rect_filled(rect, cr(4.0), bg);
+    p.rect_filled(rect, cr(4.0 * s), bg);
     let tri_color = if hovered { pal.text } else { pal.dim };
-    let cx = rect.left() + 12.0;
+    let cx = rect.left() + 12.0 * s;
     let cy = rect.center().y;
     let tri = if collapsed {
         vec![
-            egui::pos2(cx - 3.5, cy - 4.0),
-            egui::pos2(cx + 4.0, cy),
-            egui::pos2(cx - 3.5, cy + 4.0),
+            egui::pos2(cx - 3.5 * s, cy - 4.0 * s),
+            egui::pos2(cx + 4.0 * s, cy),
+            egui::pos2(cx - 3.5 * s, cy + 4.0 * s),
         ]
     } else {
         vec![
-            egui::pos2(cx - 4.0, cy - 3.0),
-            egui::pos2(cx + 4.0, cy - 3.0),
-            egui::pos2(cx, cy + 4.0),
+            egui::pos2(cx - 4.0 * s, cy - 3.0 * s),
+            egui::pos2(cx + 4.0 * s, cy - 3.0 * s),
+            egui::pos2(cx, cy + 4.0 * s),
         ]
     };
     p.add(egui::Shape::convex_polygon(tri, tri_color, Stroke::NONE));
     let mut inner = rect;
-    inner.min.x += 22.0;
-    inner.max.x -= 10.0;
+    inner.min.x += 22.0 * s;
+    inner.max.x -= 10.0 * s;
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(inner)
@@ -364,7 +367,7 @@ fn vst_group_header(
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(format!("{label} ({count})"))
-                        .size(11.5)
+                        .size(11.5 * s)
                         .strong()
                         .color(pal.text),
                 )
@@ -383,16 +386,17 @@ impl kwp {
             return;
         }
         crate::probe::window_tick("vst");
+        let s = self.dialog_scale();
         let viewport_id = egui::ViewportId::from_hash_of("kwpiano-vst");
         let mut builder = egui::ViewportBuilder::default()
             .with_title(self.lang.pick("VST 插件", "VST Plugins"))
             .with_icon(app_icon())
             .with_transparent(false)
-            .with_inner_size([600.0, 560.0])
-            .with_min_inner_size([420.0, 340.0]);
+            .with_inner_size([600.0 * s, 560.0 * s])
+            .with_min_inner_size([420.0 * s, 340.0 * s]);
         if self.center_vst {
             self.center_vst = false;
-            if let Some(pos) = centered_viewport_pos(ctx, 600.0, 560.0) {
+            if let Some(pos) = centered_viewport_pos(ctx, 600.0 * s, 560.0 * s) {
                 builder = builder.with_position(pos);
             }
         }
@@ -412,7 +416,7 @@ impl kwp {
                 .frame(
                     egui::Frame::NONE
                         .fill(bg)
-                        .inner_margin(egui::Margin::same(14)),
+                        .inner_margin(egui::Margin::same((14.0 * s).round() as i8)),
                 )
                 .show(ui, |ui| {
                     let inst = self.shared.vst.instance();
@@ -471,7 +475,7 @@ impl kwp {
                     let mut ctx_expand_all = false;
 
                     ui.horizontal(|ui| {
-                        let tab_font = egui::FontId::proportional(13.0);
+                        let tab_font = egui::FontId::proportional(13.0 * s);
                         for (tab, zh, en) in [
                             (VstTab::Instruments, "乐器", "Instruments"),
                             (VstTab::Effects, "效果器", "Effects"),
@@ -484,8 +488,8 @@ impl kwp {
                                 tab_font.clone(),
                                 Color32::PLACEHOLDER,
                             );
-                            let w = galley.size().x + 18.0;
-                            let (_, rect) = ui.allocate_space(egui::vec2(w, 26.0));
+                            let w = galley.size().x + 18.0 * s;
+                            let (_, rect) = ui.allocate_space(egui::vec2(w, 26.0 * s));
                             let tab_id = ui.make_persistent_id(("vst-tab", tab as u8));
                             let resp = ui
                                 .interact(rect, tab_id, Sense::click())
@@ -500,15 +504,15 @@ impl kwp {
                             let p = ui.painter_at(rect);
                             let pos = egui::pos2(
                                 rect.center().x - galley.size().x * 0.5,
-                                rect.center().y - galley.size().y * 0.5 - 1.0,
+                                rect.center().y - galley.size().y * 0.5 - 1.0 * s,
                             );
                             p.galley(pos, galley, color);
                             if active {
                                 let line = egui::Rect::from_min_size(
-                                    egui::pos2(rect.left() + 6.0, rect.bottom() - 3.0),
-                                    egui::vec2(rect.width() - 12.0, 2.0),
+                                    egui::pos2(rect.left() + 6.0 * s, rect.bottom() - 3.0 * s),
+                                    egui::vec2(rect.width() - 12.0 * s, 2.0 * s),
                                 );
-                                p.rect_filled(line, cr(1.0), pal.accent);
+                                p.rect_filled(line, cr(1.0 * s), pal.accent);
                             }
                             if resp.clicked() && !active {
                                 self.vst_tab = tab;
@@ -531,9 +535,9 @@ impl kwp {
                             }
                         }
                     });
-                    ui.add_space(2.0);
+                    ui.add_space(2.0 * s);
                     ui.separator();
-                    ui.add_space(8.0);
+                    ui.add_space(8.0 * s);
 
                     match self.vst_tab {
                         VstTab::Instruments | VstTab::Effects => {
@@ -666,15 +670,15 @@ impl kwp {
                                                 if loading_vst.is_some() {
                                                     ui.add(
                                                         egui::Spinner::new()
-                                                            .size(12.0)
+                                                            .size(12.0 * s)
                                                             .color(pal.accent),
                                                     );
-                                                    ui.add_space(4.0);
+                                                    ui.add_space(4.0 * s);
                                                 }
                                                 ui.add(
                                                     egui::Label::new(
                                                         egui::RichText::new(info_text)
-                                                            .size(10.5)
+                                                            .size(11.0 * s)
                                                             .color(pal.dim),
                                                     )
                                                     .truncate(),
@@ -689,9 +693,9 @@ impl kwp {
                                 );
                             });
                             if let Some(err) = &error {
-                                ui.label(egui::RichText::new(err).size(10.5).color(pal.red));
+                                ui.label(egui::RichText::new(err).size(11.0 * s).color(pal.red));
                             }
-                            ui.add_space(6.0);
+                            ui.add_space(6.0 * s);
                             // Height must match the TextEdit's real height (text row +
                             // top/bottom button_padding), otherwise the label's text
                             // sits ~1.5 px above the input text even though the widget
@@ -725,7 +729,7 @@ impl kwp {
                                     },
                                 );
                             });
-                            ui.add_space(4.0);
+                            ui.add_space(4.0 * s);
                             let visible: Vec<&VstEntry> = self
                                 .vst_plugins
                                 .iter()
@@ -762,13 +766,13 @@ impl kwp {
                                             format!("{list_matched} effects found (not loadable as instruments)")
                                         }
                                     })
-                                    .size(9.5)
+                                    .size(11.0 * s)
                                     .color(pal.dim),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let font = egui::FontId::proportional(11.5);
+                                        let font = egui::FontId::proportional(11.5 * s);
                                         // Layout is right-to-left, so entries
                                         // render left-to-right in reverse:
                                         // Favorites · Recent · Flat · Folder · Vendor · Type.
@@ -797,9 +801,9 @@ impl kwp {
                                                 font.clone(),
                                                 Color32::PLACEHOLDER,
                                             );
-                                            let w = galley.size().x + 14.0;
+                                            let w = galley.size().x + 14.0 * s;
                                             let (_, rect) =
-                                                ui.allocate_space(egui::vec2(w, 22.0));
+                                                ui.allocate_space(egui::vec2(w, 22.0 * s));
                                             let resp = ui
                                                 .interact(
                                                     rect,
@@ -820,18 +824,18 @@ impl kwp {
                                             let p = ui.painter_at(rect);
                                             let pos = egui::pos2(
                                                 rect.center().x - galley.size().x * 0.5,
-                                                rect.center().y - galley.size().y * 0.5 - 1.0,
+                                                rect.center().y - galley.size().y * 0.5 - 1.0 * s,
                                             );
                                             p.galley(pos, galley, color);
                                             if active {
                                                 let line = egui::Rect::from_min_size(
                                                     egui::pos2(
-                                                        rect.left() + 4.0,
-                                                        rect.bottom() - 3.0,
+                                                        rect.left() + 4.0 * s,
+                                                        rect.bottom() - 3.0 * s,
                                                     ),
-                                                    egui::vec2(rect.width() - 8.0, 1.5),
+                                                    egui::vec2(rect.width() - 8.0 * s, 1.5 * s),
                                                 );
-                                                p.rect_filled(line, cr(1.0), pal.accent);
+                                                p.rect_filled(line, cr(1.0 * s), pal.accent);
                                             }
                                             if resp.clicked() && !active {
                                                 new_group = Some(g);
@@ -847,8 +851,8 @@ impl kwp {
                                     c.vst_group = Some(gk.to_string());
                                 });
                             }
-                            ui.add_space(2.0);
-                            let badge_w = vst_badge_width(ui);
+                            ui.add_space(2.0 * s);
+                            let badge_w = vst_badge_width(ui, s);
                             let mut fallback_entries: Vec<VstEntry> = Vec::new();
                             let mut groups: Vec<(
                                 Option<String>,
@@ -1027,7 +1031,7 @@ impl kwp {
                                     }
                                 }
                             }
-                            let avail_h = (ui.available_height() - 4.0).max(120.0);
+                            let avail_h = (ui.available_height() - 4.0 * s).max(120.0 * s);
                             let mut toggle_group: Option<String> = None;
                             egui::ScrollArea::vertical()
                                 .id_salt(if effects_tab {
@@ -1038,7 +1042,7 @@ impl kwp {
                                 .auto_shrink([false, false])
                                 .max_height(avail_h)
                                 .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    ui.spacing_mut().item_spacing.y = 2.0 * s;
                                     for (group_key, label, entries) in &groups {
                                         let collapse_key = group_key.as_ref().map(|k| {
                                             format!("{:?}|{}", self.vst_group, k)
@@ -1057,6 +1061,7 @@ impl kwp {
                                                 self.lang,
                                                 &mut ctx_collapse_all,
                                                 &mut ctx_expand_all,
+                                                s,
                                             ) {
                                                 toggle_group = Some(k.clone());
                                             }
@@ -1064,7 +1069,11 @@ impl kwp {
                                                 continue;
                                             }
                                         }
-                                        let indent = if group_key.is_some() { 14.0 } else { 0.0 };
+                                        let indent = if group_key.is_some() {
+                                            14.0 * s
+                                        } else {
+                                            0.0
+                                        };
                                         for row in entries {
                                             let e = row.entry;
                                             let favorite = self.vst_is_favorite(&e.path);
@@ -1108,6 +1117,7 @@ impl kwp {
                                                         == row.favorite_id.as_deref(),
                                                 &mut fav_drag_start,
                                                 &mut fav_row_rects,
+                                                s,
                                             ) {
                                                 pick = Some(match self.vst_group {
                                                     VstGroup::Recent | VstGroup::Favorites => {
@@ -1167,7 +1177,7 @@ impl kwp {
                                                 .pick("没有匹配的乐器插件", "No matching instruments")
                                         };
                                         ui.label(
-                                            egui::RichText::new(msg).size(10.0).color(pal.dim),
+                                            egui::RichText::new(msg).size(11.0 * s).color(pal.dim),
                                         );
                                     }
                                 });
@@ -1191,7 +1201,7 @@ impl kwp {
                             }
                         }
                         VstTab::Settings => {
-                            let avail_h = (ui.available_height() - 2.0).max(120.0);
+                            let avail_h = (ui.available_height() - 2.0 * s).max(120.0 * s);
                             egui::ScrollArea::vertical()
                                 .id_salt("vst-settings-scroll")
                                 .auto_shrink([false, false])
@@ -1256,18 +1266,18 @@ impl kwp {
                                         }
                                     });
                                     if scanning {
-                                        ui.add_space(4.0);
+                                        ui.add_space(4.0 * s);
                                         ui.label(
                                             egui::RichText::new(
                                                 self.lang.pick("正在扫描…", "Scanning…"),
                                             )
-                                            .size(10.0)
+                                            .size(11.0 * s)
                                             .color(pal.dim),
                                         );
                                     }
-                                    ui.add_space(10.0);
+                                    ui.add_space(10.0 * s);
                                     ui.separator();
-                                    ui.add_space(6.0);
+                                    ui.add_space(6.0 * s);
                                     ui.label(
                                         egui::RichText::new(
                                             self.lang.pick("扫描文件夹", "Scan folders"),
@@ -1278,7 +1288,7 @@ impl kwp {
                                         "标准扫描目录和用户添加的文件夹；移除后会保存并在下次扫描时跳过。",
                                         "Standard scan folders plus user-added folders; removed folders are saved and skipped when scanning.",
                                     ));
-                                    ui.add_space(6.0);
+                                    ui.add_space(6.0 * s);
                                     let scan_folders = crate::vst::scan_folders(
                                         &self.vst_scan_paths,
                                         &self.vst_scan_excluded,
@@ -1289,7 +1299,7 @@ impl kwp {
                                                 "没有扫描文件夹",
                                                 "No scan folders",
                                             ))
-                                            .size(10.5)
+                                            .size(11.0 * s)
                                             .color(pal.dim),
                                         );
                                     } else {
@@ -1300,7 +1310,7 @@ impl kwp {
                                                         egui::RichText::new(
                                                             p.display().to_string(),
                                                         )
-                                                        .size(10.5),
+                                                        .size(11.0 * s),
                                                     )
                                                     .truncate(),
                                                 )
@@ -1463,29 +1473,29 @@ impl kwp {
                         egui::Frame::NONE
                             .fill(pal.panel)
                             .stroke(Stroke::new(1.0, pal.border))
-                            .corner_radius(cr(8.0))
-                            .inner_margin(egui::Margin::same(14)),
+                            .corner_radius(cr(8.0 * s))
+                            .inner_margin(egui::Margin::same((14.0 * s).round() as i8)),
                     )
                     .show(ui.ctx(), |ui| {
-                        ui.set_width(300.0);
+                        ui.set_width(300.0 * s);
                         ui.label(
                             egui::RichText::new(
                                 lang.pick("重置插件配置？", "Reset plugin configuration?"),
                             )
-                            .size(14.0)
+                            .size(14.0 * s)
                             .strong()
                             .color(pal.text),
                         );
-                        ui.add_space(6.0);
+                        ui.add_space(6.0 * s);
                         ui.label(
                             egui::RichText::new(lang.pick(
                                 "将清除该插件保存的状态并重新加载默认配置，此操作不可撤销。",
                                 "This clears the plugin's saved state and reloads its factory defaults. This cannot be undone.",
                             ))
-                            .size(11.0)
+                            .size(11.0 * s)
                             .color(pal.dim),
                         );
-                        ui.add_space(12.0);
+                        ui.add_space(12.0 * s);
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
@@ -1543,31 +1553,31 @@ impl kwp {
                         egui::Frame::NONE
                             .fill(pal.panel)
                             .stroke(Stroke::new(1.0, pal.border))
-                            .corner_radius(cr(8.0))
-                            .inner_margin(egui::Margin::same(14)),
+                            .corner_radius(cr(8.0 * s))
+                            .inner_margin(egui::Margin::same((14.0 * s).round() as i8)),
                     )
                     .show(ui.ctx(), |ui| {
-                        ui.set_width(320.0);
+                        ui.set_width(320.0 * s);
                         ui.label(
                             egui::RichText::new(lang.pick(
                                 "重命名收藏状态",
                                 "Rename favorite state",
                             ))
-                            .size(14.0)
+                            .size(14.0 * s)
                             .strong()
                             .color(pal.text),
                         );
-                        ui.add_space(6.0);
+                        ui.add_space(6.0 * s);
                         ui.label(
                             egui::RichText::new(format!(
                                 "{} · {}",
                                 lang.pick("插件", "Plugin"),
                                 plugin_name
                             ))
-                            .size(10.5)
+                            .size(11.0 * s)
                             .color(pal.dim),
                         );
-                        ui.add_space(6.0);
+                        ui.add_space(6.0 * s);
                         let edit = ui.add(
                             egui::TextEdit::singleline(&mut self.vst_rename_input)
                                 .hint_text(lang.pick(
@@ -1581,7 +1591,7 @@ impl kwp {
                         {
                             confirm = true;
                         }
-                        ui.add_space(12.0);
+                        ui.add_space(12.0 * s);
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {

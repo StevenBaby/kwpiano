@@ -401,14 +401,15 @@ impl kwp {
 
         let mut dlg = self.export_dialog.clone().unwrap();
         let lang = self.lang;
-        let w = 520.0f32;
+        let s = self.dialog_scale();
+        let w = 520.0f32 * s;
         let initial_h = match dlg.format {
-            ExportFormat::Midi => 250.0,
-            ExportFormat::Mp3 | ExportFormat::Wav => 320.0,
-            ExportFormat::Mp4 => 560.0,
+            ExportFormat::Midi => 250.0 * s,
+            ExportFormat::Mp3 | ExportFormat::Wav => 320.0 * s,
+            ExportFormat::Mp4 => 560.0 * s,
         };
         let h = if dlg.auto_h >= 180.0 {
-            dlg.auto_h
+            dlg.auto_h * s
         } else {
             initial_h
         };
@@ -421,7 +422,7 @@ impl kwp {
             .with_resizable(false)
             .with_maximize_button(false)
             .with_inner_size([w, h])
-            .with_min_inner_size([460.0, 220.0]);
+            .with_min_inner_size([460.0 * s, 220.0 * s]);
         if dlg.center {
             dlg.center = false;
             if let Some(pos) = centered_viewport_pos(ctx, w, h) {
@@ -456,21 +457,21 @@ impl kwp {
                 .frame(
                     egui::Frame::NONE
                         .fill(bg)
-                        .inner_margin(egui::Margin::same(16)),
+                        .inner_margin(egui::Margin::same((16.0 * s).round() as i8)),
                 )
                 .show(ui, |ui| {
                     let content_top = ui.cursor().top();
-                    ui.spacing_mut().item_spacing.y = 8.0;
-                    const LABEL_W: f32 = 126.0;
-                    const GAP: f32 = 12.0;
+                    ui.spacing_mut().item_spacing.y = 8.0 * s;
+                    let label_w = 126.0 * s;
+                    let gap = 12.0 * s;
                     let control_w =
-                        (ui.available_width() - LABEL_W - GAP).max(120.0);
+                        (ui.available_width() - label_w - gap).max(120.0 * s);
                     macro_rules! row {
                         ($label:expr, $body:expr) => {{
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(LABEL_W, 24.0),
+                                    egui::vec2(label_w, 24.0 * s),
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         ui.label(
@@ -478,9 +479,9 @@ impl kwp {
                                         );
                                     },
                                 );
-                                ui.add_space(GAP);
+                                ui.add_space(gap);
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(control_w, 24.0),
+                                    egui::vec2(control_w, 24.0 * s),
                                     egui::Layout::left_to_right(egui::Align::Center),
                                     |ui| {
                                         $body(ui);
@@ -497,7 +498,7 @@ impl kwp {
                             shown = shown.chars().take(37).collect::<String>() + "…";
                         }
                         ui.add_sized(
-                            [control_w, 22.0],
+                            [control_w, 22.0 * s],
                             egui::Label::new(egui::RichText::new(shown).color(pal.dim))
                                 .truncate(),
                         )
@@ -529,14 +530,14 @@ impl kwp {
                     });
                     // Output path
                     row!(lang.pick("输出文件", "Output"), |ui: &mut egui::Ui| {
-                        const BROWSE_W: f32 = 74.0;
-                        let edit_w = (control_w - BROWSE_W - 6.0).max(80.0);
+                        let browse_w = 74.0 * s;
+                        let edit_w = (control_w - browse_w - 6.0 * s).max(80.0 * s);
                         ui.add_sized(
-                            [edit_w, 22.0],
+                            [edit_w, 22.0 * s],
                             egui::TextEdit::singleline(&mut dlg.output)
                                 .desired_width(edit_w),
                         );
-                        ui.add_space(6.0);
+                        ui.add_space(6.0 * s);
                         if ui
                             .add_enabled(
                                 !dlg.running,
@@ -569,7 +570,7 @@ impl kwp {
                             }
                         }
                     });
-                    ui.add_space(2.0);
+                    ui.add_space(2.0 * s);
                     match dlg.format {
                         ExportFormat::Midi => {
                             row!("PPQN", |ui: &mut egui::Ui| {
@@ -591,7 +592,7 @@ impl kwp {
                                     "固定 120 BPM；保留音符、延音、弯音与控制器",
                                     "120 BPM fixed; keeps notes, sustain, bend and controllers",
                                 ))
-                                .size(10.0)
+                                .size(11.0 * s)
                                 .color(pal.dim),
                             );
                         }
@@ -932,7 +933,7 @@ impl kwp {
                                     "音频导出使用当前音源离线渲染（内置引擎 / VST；GS 不支持离线，将回退到内置引擎）",
                                     "Audio is rendered offline with the current source (built-in engine / VST; GS is not available offline and falls back to the built-in engine)",
                                 ))
-                                .size(10.0)
+                                .size(11.0 * s)
                                 .color(pal.dim),
                             );
                             if dlg.format == ExportFormat::Mp4 {
@@ -941,7 +942,7 @@ impl kwp {
                                         "MP4 使用虚拟时钟离屏渲染完整界面画面，无需实时播放；导出期间输入已锁定，可切换到其他应用",
                                         "MP4 renders the full UI offscreen on a virtual clock (no real-time playback); input is locked during export and you can switch to other apps",
                                     ))
-                                    .size(10.0)
+                                    .size(11.0 * s)
                                     .color(pal.dim),
                                 );
                             }
@@ -960,34 +961,34 @@ impl kwp {
                                     "ffmpeg not detected: only the built-in CPU encoder is available",
                                 )
                             };
-                            ui.label(egui::RichText::new(msg).size(10.0).color(pal.dim));
+                            ui.label(egui::RichText::new(msg).size(11.0 * s).color(pal.dim));
                         } else if !ffmpeg_ok {
                             ui.label(
                                 egui::RichText::new(lang.pick(
                                     "未找到 ffmpeg：无法使用 FFmpeg 编码器",
                                     "ffmpeg not found: FFmpeg encoder unavailable",
                                 ))
-                                .size(10.0)
+                                .size(11.0 * s)
                                 .color(pal.red),
                             );
                         }
                     }
                     if dlg.running || dlg.progress > 0.0 {
-                        ui.add_space(2.0);
+                        ui.add_space(2.0 * s);
                         let bar_w = ui.available_width();
                         let (bar_rect, _) = ui.allocate_exact_size(
-                            egui::vec2(bar_w, 6.0),
+                            egui::vec2(bar_w, 6.0 * s),
                             Sense::hover(),
                         );
                         let bp = ui.painter_at(bar_rect);
-                        bp.rect_filled(bar_rect, cr(3.0), pal.grid);
+                        bp.rect_filled(bar_rect, cr(3.0 * s), pal.grid);
                         let frac = dlg.progress.clamp(0.0, 1.0);
                         if frac > 0.0 {
                             let fill = Rect::from_min_size(
                                 bar_rect.min,
-                                egui::vec2((bar_w * frac).max(6.0), 6.0),
+                                egui::vec2((bar_w * frac).max(6.0 * s), 6.0 * s),
                             );
-                            bp.rect_filled(fill, cr(3.0), pal.accent);
+                            bp.rect_filled(fill, cr(3.0 * s), pal.accent);
                         }
                     }
                     if !dlg.status.is_empty() {
@@ -1027,7 +1028,7 @@ impl kwp {
                         }
                         ui.label(
                             egui::RichText::new(status)
-                                .size(10.5)
+                                .size(11.0 * s)
                                 .color(if dlg.error.is_some() {
                                     pal.red
                                 } else {
@@ -1038,18 +1039,18 @@ impl kwp {
                     if let Some(err) = dlg.error.as_ref() {
                         ui.label(
                             egui::RichText::new(err)
-                                .size(10.0)
+                                .size(11.0 * s)
                                 .color(pal.red),
                         );
                     }
                     if let Some(done) = dlg.done.as_ref() {
                         ui.label(
                             egui::RichText::new(done)
-                                .size(10.0)
+                                .size(11.0 * s)
                                 .color(pal.green),
                         );
                     }
-                    ui.add_space(2.0);
+                    ui.add_space(2.0 * s);
                     ui.horizontal(|ui| {
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
@@ -1100,8 +1101,8 @@ impl kwp {
                     });
                     let used_h = (ui.cursor().top() - content_top - ui.spacing().item_spacing.y)
                         .max(0.0);
-                    measured_h = (used_h + 32.0).max(220.0);
-                    dlg.auto_h = measured_h;
+                    measured_h = (used_h + 32.0 * s).max(220.0 * s);
+                    dlg.auto_h = measured_h / s.max(0.5);
                 });
             if (cur_size.y - measured_h).abs() > 0.5 {
                 ui.ctx()
