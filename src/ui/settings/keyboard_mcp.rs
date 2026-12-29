@@ -47,6 +47,7 @@ impl kwp {
             "layout": {
                 "keyboard_layout": if self.show_layout { self.layout_kind.key() } else { "none" },
                 "layout_kind": self.layout_kind.key(),
+                "show_stage": self.show_stage,
                 "show_layout": self.show_layout,
                 "keymap": self.keymap.name,
                 "keymaps": keymaps,

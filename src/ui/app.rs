@@ -559,11 +559,58 @@ impl eframe::App for kwp {
                 egui::Popup::close_all(ui.ctx());
                 return;
             }
-            if let Some(kind) = self.card_menu_target {
-                self.card_context_menu(ui, kind);
-                return;
+            let mut card_target = self.card_menu_target;
+            if card_target.is_none()
+                && let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos())
+            {
+                card_target = self.main_card_at(pos);
             }
             self.song_file_menu(ui);
+            let card_lang = self.lang;
+            ui.menu_button(card_lang.pick("卡片", "Cards"), |ui| {
+                ui.menu_button(card_lang.pick("添加卡片", "Add card"), |ui| {
+                    for kind in CardKind::ALL {
+                        let visible = self.card_visible(kind);
+                        let label = self.card_window_title(kind);
+                        let tip = if visible {
+                            card_lang.pick(
+                                "已打开：点击置前或聚焦窗口",
+                                "Open: click to bring forward or focus the window",
+                            )
+                        } else {
+                            card_lang.pick("点击添加到主界面", "Click to add this card")
+                        };
+                        if ui
+                            .selectable_label(visible, label)
+                            .on_hover_text(tip)
+                            .clicked()
+                        {
+                            let ctx = ui.ctx().clone();
+                            self.add_card(kind, &ctx);
+                            ui.close();
+                        }
+                    }
+                });
+                ui.separator();
+                let target = card_target
+                    .filter(|k| self.card_visible(*k))
+                    .or_else(|| {
+                        self.card_visible(self.current_card)
+                            .then_some(self.current_card)
+                    })
+                    .or_else(|| {
+                        self.card_order
+                            .iter()
+                            .rev()
+                            .copied()
+                            .find(|k| self.card_visible(*k))
+                    });
+                if let Some(target) = target {
+                    self.card_context_menu(ui, target);
+                } else {
+                    ui.label(card_lang.pick("当前没有打开的卡片", "No open cards"));
+                }
+            });
             self.keymap_layout_menu(ui);
             self.keygroup_menu(ui);
             ui.separator();
@@ -979,13 +1026,6 @@ impl eframe::App for kwp {
                 }
             }
             ui.separator();
-            if ui
-                .button(self.lang.pick("重置卡片大小", "Reset card sizes"))
-                .clicked()
-            {
-                self.reset_card_sizes();
-                ui.close();
-            }
             if ui
                 .add(
                     egui::Button::new(self.lang.pick("功能设置", "Settings"))

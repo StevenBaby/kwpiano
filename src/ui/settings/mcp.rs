@@ -318,6 +318,17 @@ impl kwp {
             crate::config::update(|c| c.context_menu_terminal = Some(on));
             crate::log::log(format!("context menu terminal: {on} (MCP)"));
         }
+        if let Some(on) = b("show_stage") {
+            if on {
+                self.show_stage = true;
+                crate::config::update(|c| c.show_stage = Some(true));
+                crate::log::log("stage card visible (MCP)");
+            } else {
+                crate::config::update(|c| c.show_stage = Some(false));
+                self.show_stage = false;
+                crate::log::log("stage card hidden (MCP)");
+            }
+        }
         if let Some(on) = b("show_layout") {
             self.show_layout = on;
             self.pending_fit = true;

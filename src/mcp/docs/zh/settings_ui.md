@@ -12,7 +12,7 @@
 - `ui_open {window}` / `ui_close {window}`（settings/log/vst/prelude/nocturne 等）；`settings_tab {tab}`（audio/midi/sound/engine/file/channels/interface/advanced/about 等）。
 - `viewport_info`、`viewport_cmd {window, cmd}`（maximize/restore/minimize/close/fullscreen/unfullscreen/focus/repaint 等）、`fullscreen {window?, on?}`、`window_set {window?, x, y, width, height, maximized?}`。
 - `ui_metrics`：最近一帧 UI 尺寸、缩放与区域 rect；`metrics_push` 可写入自定义测量值。
-- `cards_get` / `cards_set`：读取或操作主窗口三个卡片（`stage`、`layout`、`piano`）。每张卡片可停靠主界面自由画布或弹出为独立窗口（`{card}_docked`），可移动（`{card}_x`、`{card}_y`，相对画布的 UI 基础单位）、缩放（`{card}_w`、`{card}_h`，`null` 恢复默认）及单独开关宽高比锁（`{card}_aspect_lock`）。`{"reset": true}` 重置尺寸和位置；修改会排入 UI 线程并写入 config。每张卡片右键菜单也有这些选项。
+- `cards_get` / `cards_set`：读取或操作主窗口三个卡片（`stage`、`layout`、`piano`）。每张卡片可停靠主界面自由画布或弹出为独立窗口（`{card}_docked`），可添加/关闭（`{card}_visible`）、移动（`{card}_x`、`{card}_y`，相对画布的 UI 基础单位）、缩放（`{card}_w`、`{card}_h`，`null` 恢复默认）及单独开关宽高比锁（`{card}_aspect_lock`）。`{"reset": true}` 重置尺寸和位置；修改会排入 UI 线程并写入 config。主右键菜单的 **卡片** 子菜单包含 **添加卡片** 和当前卡片的菜单（宽高比锁、弹出/停靠、重置、关闭）。
 - `stage_aspect_lock` / `layout_aspect_lock` / `piano_aspect_lock`（设置项，默认全部开启）：每张卡片各自的保持宽高比锁。信息卡/布局卡在首次锁定缩放时捕获当前比例；钢琴卡按真实琴键区比例锁定（52 个白键 × 23.5mm 宽 / 150mm 长，宽高比约 8.15:1）。每张卡片的右键菜单也可单独开关。
 - `screenshot {window?, path?}`：抓取应用内窗口 PNG。
 - `runtime_get`、`audio_get`、`audio_control {action:"asio_panel"|"restart"}`、`app_info`、`app_restart`、`app_quit`、`log_tail {lines?}`、`terminal {tab?, clear?}`。

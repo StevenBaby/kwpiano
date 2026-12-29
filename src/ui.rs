@@ -187,6 +187,8 @@ pub struct kwp {
     about_icon: Option<egui::TextureHandle>,
     center_log: bool,
     center_settings: bool,
+    /// Performance info card (on by default).
+    show_stage: bool,
     /// FreePiano-style computer-keyboard layout panel (on by default).
     show_layout: bool,
     /// 88-key piano keyboard card at the bottom (on by default).
@@ -210,6 +212,8 @@ pub struct kwp {
     card_window_save_at: Option<Instant>,
     /// Which card was right-clicked in the main canvas (for the per-card menu).
     card_menu_target: Option<CardKind>,
+    /// Currently active ("current") card used by the main menu's Cards submenu.
+    current_card: CardKind,
     /// Show the native splash pre-window at startup (next launch).
     show_splash: bool,
     /// Flat 2D or projected 3D top-down piano view.
@@ -895,6 +899,7 @@ impl kwp {
             about_icon: None,
             center_log: false,
             center_settings: false,
+            show_stage: cfg.show_stage.unwrap_or(true),
             show_layout: cfg.show_layout.unwrap_or(true),
             show_piano: cfg.show_piano.unwrap_or(true),
             stage_card: CardState {
@@ -932,6 +937,7 @@ impl kwp {
             card_window_dirty: false,
             card_window_save_at: None,
             card_menu_target: None,
+            current_card: CardKind::Stage,
             show_splash: cfg.show_splash.unwrap_or(true),
             piano_view: PianoView::from_key(cfg.piano_view.as_deref()),
             piano_3d_keys: Vec::with_capacity(88),

@@ -646,7 +646,9 @@ impl kwp {
                             let order = self.card_order;
                             for kind in order.iter().rev() {
                                 if self.card_rects[kind.index()].contains(pos) {
-                                    self.bring_card_to_front(*kind);
+                                    let kind = *kind;
+                                    self.bring_card_to_front(kind);
+                                    self.current_card = kind;
                                     break;
                                 }
                             }
@@ -685,6 +687,9 @@ impl kwp {
                                 .ctx()
                                 .input(|i| i.pointer.interact_pos())
                                 .and_then(|pos| self.main_card_at(pos));
+                            if let Some(kind) = self.card_menu_target {
+                                self.current_card = kind;
+                            }
                         }
                         // Reserve the whole canvas in the layout cursor.
                         let _ = ui.allocate_exact_size(
@@ -694,11 +699,12 @@ impl kwp {
 
                         // Natural height used by pending_fit (canonical stack).
                         let hdr_h = y_hdr1 - y_hdr0;
-                        let stage_fit_h = match self.stage_card.docked {
-                            true => geoms[CardKind::Stage.index()]
+                        let stage_fit_h = if self.show_stage && self.stage_card.docked {
+                            geoms[CardKind::Stage.index()]
                                 .map(|g| g.h)
-                                .unwrap_or(STAGE_H),
-                            false => STAGE_H,
+                                .unwrap_or(STAGE_H)
+                        } else {
+                            0.0
                         } * s;
                         let piano_fit_h = if self.show_piano {
                             self.piano_dims_base(canvas_base.x).1 * s

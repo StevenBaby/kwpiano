@@ -114,7 +114,10 @@ pub struct Config {
     pub qwerty: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub octave: Option<i32>,
-    /// Show the FreePiano-style computer-keyboard layout panel (default true).
+    /// Show the performance info card (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_stage: Option<bool>,
+    /// Show the FreePiano-style computer-keyboard layout panel (on by default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_layout: Option<bool>,
     /// Show the 88-key piano keyboard card at the bottom (default true).

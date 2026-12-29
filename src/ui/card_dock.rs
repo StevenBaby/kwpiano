@@ -172,6 +172,12 @@ impl kwp {
             }
             ui.close();
         }
+        ui.separator();
+        if ui.button(lang.pick("关闭卡片", "Close card")).clicked() {
+            let ctx = ui.ctx().clone();
+            self.close_card(kind, &ctx);
+            ui.close();
+        }
     }
 
     /// Keep an undocked card's stored size in sync with native OS resizing,

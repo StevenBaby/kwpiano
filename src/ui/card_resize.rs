@@ -104,10 +104,75 @@ impl kwp {
 
     pub(super) fn card_visible(&self, kind: CardKind) -> bool {
         match kind {
-            CardKind::Stage => true,
+            CardKind::Stage => self.show_stage,
             CardKind::Layout => self.show_layout,
             CardKind::Piano => self.show_piano,
         }
+    }
+
+    /// Close (hide) a card; it can be restored from Cards → Add card / MCP.
+    pub(super) fn close_card(&mut self, kind: CardKind, ctx: &egui::Context) {
+        let idx = kind.index();
+        self.card_window_open[idx] = false;
+        match kind {
+            CardKind::Stage => {
+                self.show_stage = false;
+                crate::config::update(|c| c.show_stage = Some(false));
+            }
+            CardKind::Layout => {
+                self.show_layout = false;
+                crate::config::update(|c| c.show_layout = Some(false));
+            }
+            CardKind::Piano => {
+                self.show_piano = false;
+                crate::config::update(|c| c.show_piano = Some(false));
+            }
+        }
+        self.card_window_dirty = false;
+        self.card_window_save_at = None;
+        crate::log::log(format!("card: {} closed", kind.key()));
+        ctx.request_repaint();
+    }
+
+    /// Add/open a card (restores a closed card or brings an open one forward).
+    pub(super) fn add_card(&mut self, kind: CardKind, ctx: &egui::Context) {
+        let was_visible = self.card_visible(kind);
+        let idx = kind.index();
+        match kind {
+            CardKind::Stage => {
+                self.show_stage = true;
+                if !was_visible {
+                    crate::config::update(|c| c.show_stage = Some(true));
+                }
+            }
+            CardKind::Layout => {
+                self.show_layout = true;
+                if !was_visible {
+                    crate::config::update(|c| c.show_layout = Some(true));
+                }
+            }
+            CardKind::Piano => {
+                self.show_piano = true;
+                if !was_visible {
+                    crate::config::update(|c| c.show_piano = Some(true));
+                }
+            }
+        }
+        self.current_card = kind;
+        if was_visible {
+            if self.card_state(kind).docked {
+                self.bring_card_to_front(kind);
+            } else {
+                ctx.send_viewport_cmd_to(
+                    Self::card_viewport_id(kind),
+                    egui::ViewportCommand::Focus,
+                );
+            }
+        } else {
+            self.card_window_open[idx] = false;
+            crate::log::log(format!("card: {} added", kind.key()));
+        }
+        ctx.request_repaint();
     }
 
     pub(super) fn bring_card_to_front(&mut self, kind: CardKind) {
@@ -181,7 +246,7 @@ impl kwp {
 
         // Stage.
         let mut stage_bottom = 0.0;
-        if self.stage_card.docked {
+        if self.show_stage && self.stage_card.docked {
             let (w, h) = self.card_dims_base(
                 &self.stage_card,
                 avail_base,
@@ -348,12 +413,37 @@ impl kwp {
                     changed = true;
                 }
             }
-            for (suffix, field) in [("_docked", "docked"), ("_aspect_lock", "aspect_lock")] {
+            for (suffix, field) in [
+                ("_docked", "docked"),
+                ("_aspect_lock", "aspect_lock"),
+                ("_visible", "visible"),
+            ] {
                 let key = format!("{k}{suffix}");
                 if let Some(on) = obj.get(&key).and_then(|x| x.as_bool()) {
                     let state = self.card_state_mut(kind);
                     match field {
                         "docked" => state.docked = on,
+                        "visible" => {
+                            match kind {
+                                CardKind::Stage => {
+                                    self.show_stage = on;
+                                    crate::config::update(|c| c.show_stage = Some(on));
+                                }
+                                CardKind::Layout => {
+                                    self.show_layout = on;
+                                    crate::config::update(|c| c.show_layout = Some(on));
+                                }
+                                CardKind::Piano => {
+                                    self.show_piano = on;
+                                    crate::config::update(|c| c.show_piano = Some(on));
+                                }
+                            }
+                            self.card_window_open[kind.index()] = false;
+                            if on {
+                                self.current_card = kind;
+                            }
+                            crate::log::log(format!("card {} visible: {on} (MCP)", kind.key()));
+                        }
                         _ => {
                             if on && !state.aspect_lock {
                                 state.aspect = None;
@@ -465,6 +555,7 @@ impl kwp {
         };
         if move_resp.drag_started() {
             self.bring_card_to_front(kind);
+            self.current_card = kind;
             self.freeze_main_cards(s, canvas_base);
             ui.data_mut(|d| {
                 d.insert_temp(
@@ -564,6 +655,7 @@ impl kwp {
                 .on_hover_cursor(dir.cursor());
             if resp.drag_started() {
                 self.bring_card_to_front(kind);
+                self.current_card = kind;
                 self.freeze_main_cards(s, canvas_base);
                 let start_id = egui::Id::unique(("kwp-card-resize-start", key));
                 ui.data_mut(|d| d.insert_temp(start_id, [geom.x, geom.y, geom.w, geom.h]));
