@@ -359,6 +359,9 @@ impl kwp {
             if restore.clicked() {
                 self.exit_keymap_edit();
                 self.apply_keymap("kwpiano");
+                self.kbd.set_key_sig(0); // 恢复默认曲调 C
+                self.save_play_state();
+                crate::log::log("keymap: restored default keymap (kwpiano) and key signature C");
                 egui::Popup::close_all(ui.ctx());
             }
             let edit_label = if self.keymap_edit {
