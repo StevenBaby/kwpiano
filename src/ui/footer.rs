@@ -22,21 +22,14 @@ impl kwp {
         let color = self.pal.dim;
         let sep = "    ·    ";
         let latched = self.kbd.sustain_latched();
-        // While a `.fpm` plays, mirror its setting-group keys/velocity/octave
-        // in the footer instead of the live computer-keyboard state.
-        let song_cfg = crate::song::display_config();
-        let eff_key = song_cfg
-            .map(|c| c.key_sig as i32)
-            .unwrap_or_else(|| self.kbd.key_sig());
-        let eff_vel = song_cfg
-            .map(|c| [c.velocity[0] as i32, c.velocity[1] as i32])
-            .unwrap_or([self.kbd.velocity(0), self.kbd.velocity(1)]);
-        let eff_oct = song_cfg
-            .map(|c| [c.octave[0] as i32, c.octave[1] as i32])
-            .unwrap_or([self.kbd.octave(0), self.kbd.octave(1)]);
-        let (eff_group, eff_groups) = song_cfg
-            .map(|c| (c.group_index as usize + 1, (c.group_count as usize).max(1)))
-            .unwrap_or((self.kbd.group() + 1, self.kbd.group_count()));
+        // Always reflect live keyboard settings in the footer, including
+        // during FPM playback, so key / velocity / octave / group edits are
+        // visible and usable while the song keeps playing from its original
+        // recorded key positions.
+        let eff_key = self.kbd.key_sig();
+        let eff_vel = [self.kbd.velocity(0), self.kbd.velocity(1)];
+        let eff_oct = [self.kbd.octave(0), self.kbd.octave(1)];
+        let (eff_group, eff_groups) = (self.kbd.group() + 1, self.kbd.group_count());
         // Flash the Sustain button briefly when a piano/MIDI sustain-off was
         // attempted while the master latch is on (sustain is locked).
         if !latched {

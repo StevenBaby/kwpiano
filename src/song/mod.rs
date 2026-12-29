@@ -32,9 +32,34 @@ pub use playback::{
 };
 pub(crate) use recording::record_message;
 pub use recording::{is_playing, is_recording, recording_stats, start_recording, stop_recording};
-pub use state::{display_config, display_keymap, song_key_held};
+pub use state::song_key_held;
 
 /// Deterministic visual snapshot of the offline export timeline, if active.
 pub fn offline_snapshot() -> Option<crate::synth::StatusSnapshot> {
     offline::snapshot()
+}
+
+/// Initial keyboard mapping and setting-group configuration embedded in an FPM
+/// file. Used when opening the file to overwrite the live keyboard mapping and
+/// settings (reopening resets any edits made during a previous playback).
+pub struct FpmInitialKeyboard {
+    pub keymap: Option<std::sync::Arc<crate::keymap::KeyMap>>,
+    pub config: Option<SongDisplayConfig>,
+}
+
+pub fn fpm_initial_keyboard(path: &std::path::Path) -> Option<FpmInitialKeyboard> {
+    if SongFormat::from_path(path)? != SongFormat::FreePiano {
+        return None;
+    }
+    let file = freepiano::load_fpm(path).ok()?;
+    let events = freepiano::compile_playback(&file);
+    let keymap = events.iter().find_map(|e| match &e.action {
+        PlayAction::KeyMap(km) => Some(km.clone()),
+        _ => None,
+    });
+    let config = events.iter().find_map(|e| match &e.action {
+        PlayAction::Config(cfg) => Some(*cfg),
+        _ => None,
+    });
+    Some(FpmInitialKeyboard { keymap, config })
 }

@@ -23,6 +23,23 @@ pub(super) fn render_audio_to_wav(
             crate::song::PlayAction::Midi { msg, channel } => {
                 Some((e.time_ms / speed, *msg, *channel))
             }
+            crate::song::PlayAction::FpmKey {
+                down,
+                note,
+                vel,
+                channel,
+                ..
+            } => {
+                let msg = if *down {
+                    SynthMsg::NoteOn {
+                        note: *note,
+                        vel: (*vel).max(1),
+                    }
+                } else {
+                    SynthMsg::NoteOff { note: *note }
+                };
+                Some((e.time_ms / speed, msg, *channel))
+            }
             _ => None,
         })
         .collect();
@@ -131,6 +148,23 @@ pub(super) fn render_vst_audio_to_wav(
         .filter_map(|e| match &e.action {
             crate::song::PlayAction::Midi { msg, channel } => {
                 Some((e.time_ms / speed, *msg, *channel))
+            }
+            crate::song::PlayAction::FpmKey {
+                down,
+                note,
+                vel,
+                channel,
+                ..
+            } => {
+                let msg = if *down {
+                    SynthMsg::NoteOn {
+                        note: *note,
+                        vel: (*vel).max(1),
+                    }
+                } else {
+                    SynthMsg::NoteOff { note: *note }
+                };
+                Some((e.time_ms / speed, msg, *channel))
             }
             _ => None,
         })

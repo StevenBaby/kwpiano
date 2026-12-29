@@ -14,4 +14,5 @@ Tools:
 Notes:
 - For multi-track MIDI songs, note tracks are assigned by order: first note-bearing track → left hand channel 0, second → right hand channel 1. Reorder tracks in the MIDI file to control hand colors.
 - FPM can embed keymap, Sustain, setting groups and left/right channel colors; during playback the on-screen computer-keyboard keycaps and piano keys highlight together.
+- Opening or reopening an FPM file overwrites the live keyboard mapping and initial setting group (key signature, velocities, L/R octaves) with the file's embedded values. Edits made during playback (key signature, velocity, keyboard mapping) apply immediately to the live keyboard and to FPM playback: the song keeps its original recorded physical key positions, translated through the current live mapping/settings (notes, transposition and velocity update live). Reopening the file overwrites the mapping again.
 - `song_open` defaults to `autoplay:true` and runs on the UI thread.

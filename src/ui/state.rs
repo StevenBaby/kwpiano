@@ -98,8 +98,11 @@ impl kwp {
                 }
                 if autoplay {
                     self.song_play(&path);
-                } else if let Err(e) = crate::song::load_playback(&path, self.shared.clone()) {
-                    crate::log::log(format!("song: load failed: {e}"));
+                } else {
+                    self.apply_song_initial_keyboard(&path);
+                    if let Err(e) = crate::song::load_playback(&path, self.shared.clone()) {
+                        crate::log::log(format!("song: load failed: {e}"));
+                    }
                 }
             }
             Action::SongPlay => {
@@ -245,6 +248,7 @@ impl kwp {
                 } else if !crate::song::is_playing()
                     && let Some((path, _, _)) = crate::song::last_song()
                 {
+                    self.apply_song_initial_keyboard(&path);
                     let _ = crate::song::start_playback(&path, self.shared.clone());
                 }
                 false
@@ -279,6 +283,7 @@ impl kwp {
                 if crate::song::is_playing() || crate::song::is_paused() {
                     let _ = crate::song::toggle_pause(&self.shared);
                 } else if let Some((path, _, _)) = crate::song::last_song() {
+                    self.apply_song_initial_keyboard(&path);
                     let _ = crate::song::start_playback(&path, self.shared.clone());
                 }
                 false

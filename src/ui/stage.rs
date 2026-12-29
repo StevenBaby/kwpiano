@@ -2,25 +2,8 @@ use super::*;
 
 impl kwp {
     fn display_key_code(&self) -> i32 {
-        if let Some(cfg) = crate::song::display_config() {
-            return (cfg.key_sig as i32).rem_euclid(15);
-        }
-        // MIDI files carry their key signature in metadata (FF 59); use its
-        // tonic so key labels and degree display match the file's key.
-        if let Some(prog) = crate::song::song_progress()
-            && let Some(info) = prog.midi_info.as_ref()
-            && let Some(k) = info.key_sig.as_deref()
-        {
-            let minor = k.ends_with("minor");
-            let tonic = k.split_whitespace().next().unwrap_or("");
-            if let Some(code) = midi_key_code(tonic, minor) {
-                return code;
-            }
-            if let Some(pc) = key_pc_from_name(tonic) {
-                let tonic_pc = if minor { (pc + 3) % 12 } else { pc };
-                return tonic_pc;
-            }
-        }
+        // Always show the same live key as the footer/selector, avoiding
+        // mismatched labels (e.g. "1=B" while the key selector says Cb).
         self.kbd.key_sig()
     }
 
@@ -1121,24 +1104,4 @@ fn midi_info_summary(info: Option<&crate::song::MidiInfo>, lang: UiLang) -> Stri
         parts.push(format!("{ppqn} PPQN"));
     }
     parts.join("    ·    ")
-}
-
-fn key_pc_from_name(name: &str) -> Option<i32> {
-    let b = name.as_bytes();
-    let base: i32 = match b.first().copied()? {
-        b'C' => 0,
-        b'D' => 2,
-        b'E' => 4,
-        b'F' => 5,
-        b'G' => 7,
-        b'A' => 9,
-        b'B' => 11,
-        _ => return None,
-    };
-    let shift: i32 = match b.get(1).copied() {
-        Some(b'#') => 1,
-        Some(b'b') => -1,
-        _ => 0,
-    };
-    Some((base + shift).rem_euclid(12))
 }

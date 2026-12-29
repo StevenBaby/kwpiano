@@ -562,6 +562,41 @@ impl PressedKeys {
     }
 }
 
+/// Snapshot of the live computer-keyboard mapping and settings, consumed by
+/// FPM playback to translate the song's original key events at runtime.
+#[derive(Clone)]
+pub struct LiveKeySnapshot {
+    pub notes: [Option<(i32, u8)>; 256],
+    pub key_sig: i32,
+    pub octaves: [i32; 2],
+    pub velocities: [i32; 2],
+    pub hand_channels: [u8; 2],
+}
+
+impl LiveKeySnapshot {
+    pub fn build(
+        keymap: &KeyMap,
+        key_sig: i32,
+        octaves: [i32; 2],
+        velocities: [i32; 2],
+        hand_channels: [u8; 2],
+    ) -> Self {
+        let mut notes = [None; 256];
+        for (&vk, &info) in &keymap.notes {
+            if (vk as usize) < notes.len() {
+                notes[vk as usize] = Some(info);
+            }
+        }
+        Self {
+            notes,
+            key_sig,
+            octaves,
+            velocities,
+            hand_channels,
+        }
+    }
+}
+
 /// Polling thread handle for the computer keyboard + the active keymap.
 pub struct KeyboardEngine {
     state: Arc<PlayState>,

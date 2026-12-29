@@ -150,6 +150,19 @@ impl OfflineState {
                 SynthMsg::AllNotesOff | SynthMsg::AllSoundOff => self.clear_notes(),
                 _ => {}
             },
+            PlayAction::FpmKey {
+                down,
+                note,
+                vel,
+                channel,
+                ..
+            } => {
+                if *down {
+                    self.note_on(*note, (*vel).max(1), *channel);
+                } else {
+                    self.note_off(*note, *channel);
+                }
+            }
             PlayAction::Key { vk, down } => set_song_key(*vk, *down),
             PlayAction::Config(cfg) => set_song_display(*cfg),
             PlayAction::KeyMap(km) => set_song_keymap(km.clone()),

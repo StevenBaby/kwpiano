@@ -161,8 +161,15 @@ pub(super) fn key_index_to_fifths(code: i32) -> i32 {
     KEY_FIFTHS[code.rem_euclid(15) as usize]
 }
 
+/// Convert a FreePiano semitone key-signature offset (-4..=7) into one of the
+/// 0..=11 live key codes sharing the same pitch class.
+pub(super) fn key_code_from_semitone(semi: i32) -> i32 {
+    semi.rem_euclid(12)
+}
+
 /// Map a MIDI key signature name (e.g. "C# major", "Ab minor") to one of the
 /// 15 selectable key codes (14 original + C#/Cb/Gb).
+#[allow(dead_code)]
 pub(super) fn midi_key_code(tonic: &str, minor: bool) -> Option<i32> {
     const MAJOR: [(&str, i32); 15] = [
         ("Cb", 13),

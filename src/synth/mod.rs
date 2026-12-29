@@ -958,6 +958,8 @@ pub struct SynthShared {
     tuning_temperament: AtomicU32,
     /// Per-preset Prelude patches, flattened: preset index * PATCH_FIELDS + field.
     prelude_patches: [AtomicU32; PRESET_COUNT * PATCH_FIELDS],
+    /// Live computer-keyboard mapping/settings for dynamic FPM key playback.
+    live_keys: std::sync::Mutex<Option<crate::keys::LiveKeySnapshot>>,
 }
 
 impl SynthShared {
@@ -991,7 +993,18 @@ impl SynthShared {
                 let vals = PreludePatch::factory(preset).values();
                 AtomicU32::new(vals[i % PATCH_FIELDS].to_bits())
             }),
+            live_keys: std::sync::Mutex::new(None),
         })
+    }
+
+    pub fn set_live_keys(&self, snap: crate::keys::LiveKeySnapshot) {
+        if let Ok(mut g) = self.live_keys.lock() {
+            *g = Some(snap);
+        }
+    }
+
+    pub fn live_keys(&self) -> Option<crate::keys::LiveKeySnapshot> {
+        self.live_keys.lock().ok().and_then(|g| g.clone())
     }
 
     pub fn set_builtin_engine(&self, engine: BuiltinEngine) {

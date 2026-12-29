@@ -42,6 +42,17 @@ pub enum PlayAction {
     Config(SongDisplayConfig),
     /// Apply the song's embedded keyboard mapping (`.fpm` keymap).
     KeyMap(Arc<KeyMap>),
+    /// FPM key event re-mapped through the live computer-keyboard keymap and
+    /// setting group at playback time. `note`/`vel`/`channel` are the original
+    /// FPM rendering, used as a fallback when no live snapshot exists (offline
+    /// export/video timeline) or for seek reconstruction.
+    FpmKey {
+        vk: u16,
+        down: bool,
+        note: u8,
+        vel: u8,
+        channel: i8,
+    },
 }
 
 /// One event on a compiled, format-independent playback timeline.
@@ -79,6 +90,7 @@ pub struct MidiInfo {
     /// Initial tempo in BPM.
     pub tempo_bpm: Option<f64>,
     /// Key signature meta event (e.g. "G major" / "E minor"), if present.
+    #[allow(dead_code)]
     pub key_sig: Option<String>,
     /// Number of MTrk chunks.
     pub tracks: usize,

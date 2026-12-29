@@ -24,7 +24,54 @@ fn remember_song_dir(path: &Path) {
 }
 
 impl kwp {
+    pub(super) fn sync_live_key_snapshot(&self) {
+        let snapshot = crate::keys::LiveKeySnapshot::build(
+            &self.keymap,
+            self.kbd.key_sig(),
+            [self.kbd.octave(0), self.kbd.octave(1)],
+            [self.kbd.velocity(0), self.kbd.velocity(1)],
+            self.kbd.hand_channels(),
+        );
+        self.shared.set_live_keys(snapshot);
+    }
+
+    /// Apply an FPM file's embedded keymap and initial setting group to the
+    /// live keyboard state. Called whenever a song is opened/started so
+    /// reopening the file overwrites any live edits made during playback.
+    pub(super) fn apply_song_initial_keyboard(&mut self, path: &Path) {
+        let Some(init) = crate::song::fpm_initial_keyboard(path) else {
+            return;
+        };
+        if let Some(km) = init.keymap {
+            let map = (*km).clone();
+            crate::log::log(format!(
+                "song: applied embedded keymap ({} notes)",
+                map.notes.len()
+            ));
+            self.keymap = map.clone();
+            self.kbd.set_keymap(map);
+        }
+        if let Some(cfg) = init.config {
+            let key_code = key_code_from_semitone(cfg.key_sig as i32);
+            self.kbd.set_key_sig(key_code);
+            self.kbd.set_octave(0, cfg.octave[0] as i32);
+            self.kbd.set_octave(1, cfg.octave[1] as i32);
+            self.kbd.set_velocity(0, cfg.velocity[0] as i32);
+            self.kbd.set_velocity(1, cfg.velocity[1] as i32);
+            crate::log::log(format!(
+                "song: applied embedded keyboard settings (key {} · octaves L/R {}/{} · velocities {}/{})",
+                key_name(key_code),
+                cfg.octave[0],
+                cfg.octave[1],
+                cfg.velocity[0],
+                cfg.velocity[1]
+            ));
+        }
+        self.sync_live_key_snapshot();
+    }
+
     pub(super) fn song_play(&mut self, path: &Path) {
+        self.apply_song_initial_keyboard(path);
         if let Err(e) = crate::song::start_playback(path, self.shared.clone()) {
             crate::log::log(format!("song: play failed: {e}"));
         }
@@ -40,8 +87,11 @@ impl kwp {
             remember_song_dir(&path);
             if self.auto_play_on_open {
                 self.song_play(&path);
-            } else if let Err(e) = crate::song::load_playback(&path, self.shared.clone()) {
-                crate::log::log(format!("song: load failed: {e}"));
+            } else {
+                self.apply_song_initial_keyboard(&path);
+                if let Err(e) = crate::song::load_playback(&path, self.shared.clone()) {
+                    crate::log::log(format!("song: load failed: {e}"));
+                }
             }
         }
     }

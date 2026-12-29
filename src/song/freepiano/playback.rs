@@ -636,6 +636,7 @@ pub fn compile_playback(file: &FpmFile) -> Vec<PlayEvent> {
     let mut current: usize = 0;
     let mut out: Vec<OutEvent> = Vec::new();
     let mut active: HashMap<u8, Vec<MidiOut>> = HashMap::new();
+    let mut dynamic_held: HashMap<u8, (u8, u8, i8)> = HashMap::new();
     let mut cfg_events: Vec<(f64, SongDisplayConfig)> = Vec::new();
     let mut keymap_events: Vec<(f64, Arc<KeyMap>)> = Vec::new();
     push_display_config(&mut cfg_events, 0.0, &groups[0], 0, groups.len());
@@ -690,7 +691,8 @@ pub fn compile_playback(file: &FpmFile) -> Vec<PlayEvent> {
                     i = (i + 1).min(events.len());
                 }
                 SMS_KEY_EVENT => {
-                    if let Some(vk) = key_code_to_vk(version, c) {
+                    let key_vk = key_code_to_vk(version, c);
+                    if let Some(vk) = key_vk {
                         key_events.push(PlayEvent {
                             time_ms: t,
                             action: PlayAction::Key { vk, down: d != 0 },
@@ -698,6 +700,7 @@ pub fn compile_playback(file: &FpmFile) -> Vec<PlayEvent> {
                     }
                     if d != 0 {
                         let binds = groups[current].keydown.get(&c).cloned().unwrap_or_default();
+                        let mut dyn_fb: Option<(u8, u8, i8)> = None;
                         for bind in binds {
                             if bind.a == SM_SETTING_GROUP {
                                 let old = current as i32;
@@ -705,6 +708,18 @@ pub fn compile_playback(file: &FpmFile) -> Vec<PlayEvent> {
                                 let val = translate_value(bind.b, old, delta, delta);
                                 current = wrap_value(val, 0, groups.len() as i32 - 1) as usize;
                                 emit_group_controllers(&groups[current], &mut out, t);
+                                continue;
+                            }
+                            if bind.a == SM_NOTE_ON {
+                                if dyn_fb.is_none() {
+                                    let g = &groups[current];
+                                    let note = g.translate_note(bind.b, bind.c);
+                                    let vel = g.translate_pressure(bind.b, bind.d).max(1);
+                                    let channel = display_channel(bind.b);
+                                    dyn_fb = Some((note, vel, channel));
+                                }
+                                // Keymap note-ons are translated through the live
+                                // keyboard map/settings at playback time instead.
                                 continue;
                             }
                             let g = &mut groups[current];
@@ -720,14 +735,55 @@ pub fn compile_playback(file: &FpmFile) -> Vec<PlayEvent> {
                                     .push(MidiOut::NoteOff { note, channel });
                             }
                         }
-                    } else if let Some(offs) = active.remove(&c) {
-                        let g = &mut groups[current];
-                        for ev in offs {
-                            emit_out(g, &mut out, t, ev);
+                        if let (Some((note, vel, channel)), Some(vk)) = (dyn_fb, key_vk) {
+                            dynamic_held.insert(c, (note, vel, channel));
+                            key_events.push(PlayEvent {
+                                time_ms: t,
+                                action: PlayAction::FpmKey {
+                                    vk,
+                                    down: true,
+                                    note,
+                                    vel,
+                                    channel,
+                                },
+                            });
                         }
-                        let ups = g.keyup.get(&c).cloned().unwrap_or_default();
-                        for bind in ups {
-                            translate_bind(g, &mut out, t, bind, true);
+                    } else {
+                        let dyn_fb = dynamic_held.remove(&c);
+                        let had_active = if let Some(offs) = active.remove(&c) {
+                            let g = &mut groups[current];
+                            for ev in offs {
+                                emit_out(g, &mut out, t, ev);
+                            }
+                            true
+                        } else {
+                            false
+                        };
+                        if let Some((note, vel, channel)) = dyn_fb
+                            && let Some(vk) = key_vk
+                        {
+                            key_events.push(PlayEvent {
+                                time_ms: t,
+                                action: PlayAction::FpmKey {
+                                    vk,
+                                    down: false,
+                                    note,
+                                    vel,
+                                    channel,
+                                },
+                            });
+                        }
+                        if dyn_fb.is_some() || had_active {
+                            let g = &mut groups[current];
+                            let ups = g.keyup.get(&c).cloned().unwrap_or_default();
+                            for bind in ups {
+                                if dyn_fb.is_some()
+                                    && (bind.a == SM_NOTE_OFF || (bind.a & 0xf0) == 0x80)
+                                {
+                                    continue;
+                                }
+                                translate_bind(g, &mut out, t, bind, true);
+                            }
                         }
                     }
                 }
@@ -792,6 +848,7 @@ pub fn compile_playback(file: &FpmFile) -> Vec<PlayEvent> {
         PlayAction::KeyMap(_) => 1,
         PlayAction::Key { .. } => 2,
         PlayAction::Midi { .. } => 3,
+        PlayAction::FpmKey { .. } => 4,
     };
     result.sort_by(|a, b| {
         a.time_ms

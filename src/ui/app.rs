@@ -57,6 +57,7 @@ impl eframe::App for kwp {
                 other => self.handle_probe_input(other),
             }
         }
+        self.sync_live_key_snapshot();
         #[cfg(feature = "mcp")]
         {
             self.publish_keyboard_snapshot();

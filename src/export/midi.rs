@@ -28,10 +28,26 @@ pub(super) fn write_midi_export(s: &ExportSettings) -> Result<(), String> {
     };
     let mut evs: Vec<(u64, usize, u8, u8, u8)> = Vec::new();
     for (order, e) in compiled.events.iter().enumerate() {
+        let tick = ms_to_tick(e.time_ms);
+        if let crate::song::PlayAction::FpmKey {
+            down,
+            note,
+            vel,
+            channel,
+            ..
+        } = &e.action
+        {
+            let ch: u8 = if *channel == 1 { 1 } else { 0 };
+            if *down {
+                evs.push((tick, order, 0x90 | ch, note & 0x7f, (*vel).max(1) & 0x7f));
+            } else {
+                evs.push((tick, order, 0x80 | ch, note & 0x7f, 0));
+            }
+            continue;
+        }
         let crate::song::PlayAction::Midi { msg, channel } = &e.action else {
             continue;
         };
-        let tick = ms_to_tick(e.time_ms);
         let ch: u8 = if *channel == 1 { 1 } else { 0 };
         match *msg {
             SynthMsg::NoteOn { note, vel } => {

@@ -83,30 +83,20 @@ impl kwp {
             return;
         }
 
-        let song_cfg = crate::song::display_config();
-        let octaves = song_cfg
-            .map(|c| {
-                let mut o = [0i32; crate::keys::CHANNELS];
-                o[0] = c.octave[0] as i32;
-                o[1] = c.octave[1] as i32;
-                o
-            })
-            .unwrap_or_else(|| {
-                let hands = self.kbd.hand_channels();
-                let mut o = [0i32; crate::keys::CHANNELS];
-                for ch in 0..crate::keys::CHANNELS {
-                    let mapped = if ch < 2 { hands[ch] as usize } else { ch };
-                    o[ch] = self.kbd.octave(mapped);
-                }
-                o
-            });
-        let key_sig = song_cfg
-            .map(|c| c.key_sig as i32)
-            .unwrap_or_else(|| self.kbd.key_sig());
+        // Always drive the on-screen layout from the live keyboard settings so
+        // key signature / velocity / keymap edits apply (and stay visible)
+        // during FPM playback. The FPM's recorded key events still highlight
+        // their original physical key positions (and its audio was compiled
+        // from the embedded map), independent of these live settings.
+        let hands = self.kbd.hand_channels();
+        let mut octaves = [0i32; crate::keys::CHANNELS];
+        for ch in 0..crate::keys::CHANNELS {
+            let mapped = if ch < 2 { hands[ch] as usize } else { ch };
+            octaves[ch] = self.kbd.octave(mapped);
+        }
+        let key_sig = self.kbd.key_sig();
         let key_fifths = key_index_to_fifths(key_sig);
-        // Prefer the .fpm's embedded keymap while a song is loaded.
-        let song_keymap = crate::song::display_keymap();
-        let keymap = song_keymap.as_deref().unwrap_or(&self.keymap);
+        let keymap = &self.keymap;
         let u = build_layout(
             area,
             octaves,

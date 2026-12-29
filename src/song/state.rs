@@ -48,6 +48,7 @@ fn display_lock() -> &'static Mutex<Option<SongDisplayConfig>> {
 /// Current display config of the playing song, if any. While `Some`, the
 /// footer and layout show the `.fpm` setting-group values instead of the live
 /// computer-keyboard state.
+#[allow(dead_code)]
 pub fn display_config() -> Option<SongDisplayConfig> {
     display_lock().lock().ok().and_then(|g| *g)
 }
@@ -73,6 +74,7 @@ fn song_keymap_lock() -> &'static Mutex<Option<Arc<KeyMap>>> {
 /// Embedded keyboard mapping of the playing song, if the format provided one.
 /// While `Some`, the on-screen computer keyboard renders these bindings instead
 /// of the user's live `.map` keymap.
+#[allow(dead_code)]
 pub fn display_keymap() -> Option<Arc<KeyMap>> {
     song_keymap_lock().lock().ok().and_then(|g| g.clone())
 }

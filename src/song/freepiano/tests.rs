@@ -140,24 +140,32 @@ fn fpm_keymap_translation_highlights_and_recording_setup() {
         .expect("embedded keymap");
     assert_eq!(km.notes.get(&0x31), Some(&(7, 0)));
     assert_eq!(km.base_vel, [70, 127]);
-    let midi: Vec<_> = play
+    // Keymap note-ons are emitted as FpmKey so playback re-maps the original
+    // key position through the live keymap/settings; fallback fields keep the
+    // original FPM rendering (note 55 = offset 7 + display octave -1, vel 70).
+    let key_notes: Vec<_> = play
         .iter()
-        .filter(|e| matches!(&e.action, PlayAction::Midi { .. }))
+        .filter(|e| matches!(&e.action, PlayAction::FpmKey { .. }))
         .collect();
-    assert_eq!(midi.len(), 2);
-    assert_eq!(midi[0].time_ms, 100.0);
+    assert_eq!(key_notes.len(), 2);
+    assert_eq!(key_notes[0].time_ms, 100.0);
     assert!(matches!(
-        midi[0].action,
-        PlayAction::Midi {
-            msg: SynthMsg::NoteOn { note: 55, vel: 70 },
+        key_notes[0].action,
+        PlayAction::FpmKey {
+            vk: 0x31,
+            down: true,
+            note: 55,
+            vel: 70,
             ..
         }
     ));
-    assert_eq!(midi[1].time_ms, 600.0);
+    assert_eq!(key_notes[1].time_ms, 600.0);
     assert!(matches!(
-        midi[1].action,
-        PlayAction::Midi {
-            msg: SynthMsg::NoteOff { note: 55 },
+        key_notes[1].action,
+        PlayAction::FpmKey {
+            vk: 0x31,
+            down: false,
+            note: 55,
             ..
         }
     ));
