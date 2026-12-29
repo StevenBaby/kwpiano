@@ -151,6 +151,24 @@ pub enum KeyAction {
     SongRecordStop,
 }
 
+/// Signed semitone transposition for a key-signature code 0..=14
+/// (C, Db, D, Eb, E, F, F#, G, Ab, A, Bb, B, C#, Cb, Gb), matching
+/// FreePiano's signed key_signature range -4..=7 so flat keys transpose down
+/// rather than up an octave (Bb = -2, Ab = -4, A = -3, B/Cb = -1).
+pub fn key_sig_semitone(code: i32) -> i32 {
+    match code.rem_euclid(15) {
+        12 => 1,  // C#
+        13 => -1, // Cb
+        14 => 6,  // Gb
+        8 => -4,  // Ab
+        9 => -3,  // A
+        10 => -2, // Bb
+        11 => -1, // B
+        v if v < 12 => v,
+        _ => 0,
+    }
+}
+
 /// Number of computer-keyboard input channels (0 = left hand, 1 = right hand).
 pub const CHANNELS: usize = 2;
 /// Default number of live FreePiano-style setting groups on first launch.
@@ -349,6 +367,22 @@ impl PlayState {
         self.set_group_state(idx, g)
     }
 
+    /// Replace the live setting groups (e.g. with an FPM file's embedded
+    /// setting groups on open) and select group 0.
+    pub fn set_groups(&self, groups: &[PlayGroupState]) -> bool {
+        let n = groups.len().clamp(1, MAX_GROUPS);
+        for gi in 0..MAX_GROUPS {
+            let g = groups
+                .get(gi)
+                .copied()
+                .unwrap_or_else(PlayGroupState::cleared);
+            self.write_slot(gi, g);
+        }
+        self.count.store(n, Ordering::Relaxed);
+        self.group.store(0, Ordering::Relaxed);
+        true
+    }
+
     pub fn adjust_group(&self, delta: i32) -> bool {
         let n = self.group_count();
         if n <= 1 || delta == 0 {
@@ -485,13 +519,7 @@ impl PlayState {
     fn adjust_key(&self, delta: i32) -> bool {
         let slot = &self.key_sig[self.group_index()];
         let cur = slot.load(Ordering::Relaxed);
-        let cur_semi = match cur.rem_euclid(14) {
-            12 => 1,
-            13 => 11,
-            14 => 6,
-            v if v < 12 => v,
-            _ => 0,
-        };
+        let cur_semi = key_sig_semitone(cur);
         let next = (cur_semi + delta).rem_euclid(12);
         if next == cur {
             return false;
@@ -769,6 +797,10 @@ impl KeyboardEngine {
     /// FreePiano keygroup operations.
     pub fn add_group(&self) -> usize {
         self.state.add_group()
+    }
+
+    pub fn set_groups(&self, groups: &[PlayGroupState]) -> bool {
+        self.state.set_groups(groups)
     }
 
     pub fn insert_group(&self) -> usize {

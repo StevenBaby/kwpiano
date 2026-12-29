@@ -167,13 +167,7 @@ impl kwp {
             crate::synth::channel_notes::RIGHT_HAND_CHANNEL
         };
         let key_code = self.kbd.key_sig();
-        let key_semi = match key_code.rem_euclid(15) {
-            12 => 1,
-            13 => 11,
-            14 => 6,
-            v if v < 12 => v,
-            _ => 0,
-        };
+        let key_semi = crate::keys::key_sig_semitone(key_code);
         let n = 60 + self.kbd.octave(mapped) * 12 + off + key_semi;
         if !(NOTE_MIN as i32..=NOTE_MAX as i32).contains(&n) {
             return;

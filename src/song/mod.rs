@@ -32,7 +32,7 @@ pub use playback::{
 };
 pub(crate) use recording::record_message;
 pub use recording::{is_playing, is_recording, recording_stats, start_recording, stop_recording};
-pub use state::song_key_held;
+pub use state::{display_config, display_keymap, group_state_revision, song_key_held};
 
 /// Deterministic visual snapshot of the offline export timeline, if active.
 pub fn offline_snapshot() -> Option<crate::synth::StatusSnapshot> {
@@ -45,6 +45,7 @@ pub fn offline_snapshot() -> Option<crate::synth::StatusSnapshot> {
 pub struct FpmInitialKeyboard {
     pub keymap: Option<std::sync::Arc<crate::keymap::KeyMap>>,
     pub config: Option<SongDisplayConfig>,
+    pub groups: Vec<crate::keys::PlayGroupState>,
 }
 
 pub fn fpm_initial_keyboard(path: &std::path::Path) -> Option<FpmInitialKeyboard> {
@@ -61,5 +62,37 @@ pub fn fpm_initial_keyboard(path: &std::path::Path) -> Option<FpmInitialKeyboard
         PlayAction::Config(cfg) => Some(*cfg),
         _ => None,
     });
-    Some(FpmInitialKeyboard { keymap, config })
+    let mut seen: Vec<Option<SongDisplayConfig>> = vec![None; crate::keys::MAX_GROUPS];
+    let mut max_group = 0usize;
+    for e in &events {
+        if let PlayAction::Config(cfg) = &e.action {
+            let gi = cfg.group_index as usize;
+            if gi < seen.len() && seen[gi].is_none() {
+                seen[gi] = Some(*cfg);
+                max_group = max_group.max(gi);
+            }
+        }
+    }
+    let mut groups = Vec::new();
+    if seen.iter().any(|s| s.is_some()) {
+        for slot in seen.into_iter().take(max_group + 1) {
+            let cfg = slot.unwrap_or(SongDisplayConfig {
+                key_sig: 0,
+                octave: [0, 0],
+                velocity: [100, 100],
+                group_index: groups.len() as u8,
+                group_count: 1,
+            });
+            groups.push(crate::keys::PlayGroupState::from_hands(
+                [cfg.octave[0] as i32, cfg.octave[1] as i32],
+                [cfg.velocity[0] as i32, cfg.velocity[1] as i32],
+                (cfg.key_sig as i32).rem_euclid(12),
+            ));
+        }
+    }
+    Some(FpmInitialKeyboard {
+        keymap,
+        config,
+        groups,
+    })
 }

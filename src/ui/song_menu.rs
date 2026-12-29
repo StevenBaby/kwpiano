@@ -51,6 +51,11 @@ impl kwp {
             self.keymap = map.clone();
             self.kbd.set_keymap(map);
         }
+        if !init.groups.is_empty() {
+            let n = init.groups.len();
+            self.kbd.set_groups(&init.groups);
+            crate::log::log(format!("song: loaded {n} embedded setting groups"));
+        }
         if let Some(cfg) = init.config {
             let key_code = key_code_from_semitone(cfg.key_sig as i32);
             self.kbd.set_key_sig(key_code);
@@ -68,6 +73,34 @@ impl kwp {
             ));
         }
         self.sync_live_key_snapshot();
+    }
+
+    /// Apply FPM setting-group changes (Config / embedded KeyMap snapshots)
+    /// published by the playback thread at group-switch points to the live
+    /// keyboard state. Manual edits remain active until the next group switch.
+    pub(super) fn apply_pending_song_group(&mut self) {
+        let rev = crate::song::group_state_revision();
+        if rev == self.song_group_rev {
+            return;
+        }
+        self.song_group_rev = rev;
+        if let Some(km) = crate::song::display_keymap() {
+            let map = (*km).clone();
+            self.keymap = map.clone();
+            self.kbd.set_keymap(map);
+        }
+        if let Some(cfg) = crate::song::display_config() {
+            let gi = cfg.group_index as usize;
+            if gi < self.kbd.group_count() {
+                let _ = self.kbd.set_group(gi);
+            }
+            let key_code = key_code_from_semitone(cfg.key_sig as i32);
+            self.kbd.set_key_sig(key_code);
+            self.kbd.set_octave(0, cfg.octave[0] as i32);
+            self.kbd.set_octave(1, cfg.octave[1] as i32);
+            self.kbd.set_velocity(0, cfg.velocity[0] as i32);
+            self.kbd.set_velocity(1, cfg.velocity[1] as i32);
+        }
     }
 
     pub(super) fn song_play(&mut self, path: &Path) {

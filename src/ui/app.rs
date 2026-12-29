@@ -57,6 +57,7 @@ impl eframe::App for kwp {
                 other => self.handle_probe_input(other),
             }
         }
+        self.apply_pending_song_group();
         self.sync_live_key_snapshot();
         #[cfg(feature = "mcp")]
         {

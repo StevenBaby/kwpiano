@@ -147,11 +147,8 @@ pub(super) fn key_name(idx: i32) -> &'static str {
     KEY_NAMES[idx.rem_euclid(15) as usize]
 }
 
-/// Semitone transposition offset for a key code.
-pub(super) const KEY_SEMITONES: [i32; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 11, 6];
-
 pub(super) fn key_semitones(code: i32) -> i32 {
-    KEY_SEMITONES[code.rem_euclid(15) as usize]
+    crate::keys::key_sig_semitone(code)
 }
 
 /// Key-signature fifths (-7..=+7) for each key code.

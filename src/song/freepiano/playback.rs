@@ -676,6 +676,23 @@ pub fn compile_playback(file: &FpmFile) -> Vec<PlayEvent> {
                                             step: 0,
                                         },
                                     );
+                                } else if bind.a == SM_SETTING_GROUP {
+                                    let (kind, step) = match bind.b & 0x0f {
+                                        SM_VALUE_DEC => (FuncKind::GroupDown, bind.c as i32),
+                                        SM_VALUE_SET | SM_VALUE_PRESS => {
+                                            (FuncKind::GroupSet, bind.c as i32)
+                                        }
+                                        SM_VALUE_FLIP => (FuncKind::GroupUp, bind.c as i32),
+                                        _ => (FuncKind::GroupUp, bind.c as i32),
+                                    };
+                                    g.display_funcs.insert(
+                                        vk,
+                                        KeyFunc {
+                                            kind,
+                                            ch: 0,
+                                            step: step.max(1),
+                                        },
+                                    );
                                 }
                             }
                             push_keymap(&mut keymap_events, t, g, "FreePiano");

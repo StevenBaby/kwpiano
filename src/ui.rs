@@ -228,6 +228,8 @@ pub struct kwp {
     keymap: KeyMap,
     /// Keyboard-layout (keymap) editing mode + right-click binding dialog.
     keymap_edit: bool,
+    /// Last seen song setting-group revision (for applying FPM group changes).
+    song_group_rev: u64,
     keymap_edit_vk: Option<u16>,
     keymap_dialog: Option<KeyEditorState>,
     /// True on the frame a right-click on a keycap opened the editor dialog,
@@ -878,6 +880,7 @@ impl kwp {
             keymaps,
             keymap,
             keymap_edit: false,
+            song_group_rev: 0,
             keymap_edit_vk: None,
             keymap_dialog: None,
             keymap_edit_context_opened: false,

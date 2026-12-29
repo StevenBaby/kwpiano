@@ -459,6 +459,28 @@ pub fn load_playback(path: &Path, shared: Arc<SynthShared>) -> Result<(), String
 /// Resolve an FPM key event through the live keyboard snapshot: current keymap
 /// offset + hand, live octave/velocity/hand-channel mapping and live key
 /// signature transposition. Returns `(note, velocity, display_channel)`.
+fn fpm_group_config_to_shared(shared: &SynthShared, cfg: &crate::song::SongDisplayConfig) {
+    if let Some(mut snap) = shared.live_keys() {
+        snap.key_sig = (cfg.key_sig as i32).rem_euclid(12);
+        snap.octaves = [cfg.octave[0] as i32, cfg.octave[1] as i32];
+        snap.velocities = [cfg.velocity[0] as i32, cfg.velocity[1] as i32];
+        shared.set_live_keys(snap);
+    }
+}
+
+fn fpm_group_keymap_to_shared(shared: &SynthShared, km: &KeyMap) {
+    if let Some(snap) = shared.live_keys() {
+        let new = crate::keys::LiveKeySnapshot::build(
+            km,
+            snap.key_sig,
+            snap.octaves,
+            snap.velocities,
+            snap.hand_channels,
+        );
+        shared.set_live_keys(new);
+    }
+}
+
 fn live_fpm_note(snap: &crate::keys::LiveKeySnapshot, vk: u16) -> Option<(u8, u8, i8)> {
     let (off, hand) = snap.notes.get(vk as usize).copied().flatten()?;
     let hand = hand as usize;
@@ -467,13 +489,7 @@ fn live_fpm_note(snap: &crate::keys::LiveKeySnapshot, vk: u16) -> Option<(u8, u8
     } else {
         hand.min(1)
     };
-    let key_semi = match snap.key_sig.rem_euclid(15) {
-        12 => 1,
-        13 => 11,
-        14 => 6,
-        v if v < 12 => v,
-        _ => 0,
-    };
+    let key_semi = crate::keys::key_sig_semitone(snap.key_sig);
     let note = 60 + snap.octaves.get(mapped).copied().unwrap_or(0) * 12 + off + key_semi;
     if !(crate::synth::NOTE_MIN as i32..=crate::synth::NOTE_MAX as i32).contains(&note) {
         return None;
@@ -570,11 +586,13 @@ fn start_playback_internal(
     clear_song_keys();
     if let Some(cfg) = initial_config {
         set_song_display(cfg);
+        fpm_group_config_to_shared(&shared, &cfg);
     } else {
         clear_song_display();
     }
     if let Some(km) = initial_keymap.as_ref() {
         set_song_keymap(km.clone());
+        fpm_group_keymap_to_shared(&shared, km);
     } else {
         clear_song_keymap();
     }
@@ -672,8 +690,14 @@ fn start_playback_internal(
                             shared_thread.send_playback(msg);
                         }
                         PlayAction::Key { vk, down } => set_song_key(*vk, *down),
-                        PlayAction::Config(cfg) => set_song_display(*cfg),
-                        PlayAction::KeyMap(km) => set_song_keymap(km.clone()),
+                        PlayAction::Config(cfg) => {
+                            set_song_display(*cfg);
+                            fpm_group_config_to_shared(&shared_thread, cfg);
+                        }
+                        PlayAction::KeyMap(km) => {
+                            set_song_keymap(km.clone());
+                            fpm_group_keymap_to_shared(&shared_thread, km);
+                        }
                     }
                     idx += 1;
                 }
@@ -695,11 +719,13 @@ fn start_playback_internal(
                         clear_song_keys();
                         if let Some(cfg) = loop_config {
                             set_song_display(cfg);
+                            fpm_group_config_to_shared(&shared_thread, &cfg);
                         } else {
                             clear_song_display();
                         }
                         if let Some(km) = loop_keymap.as_ref() {
                             set_song_keymap(km.clone());
+                            fpm_group_keymap_to_shared(&shared_thread, km);
                         } else {
                             clear_song_keymap();
                         }
@@ -797,9 +823,9 @@ mod tests {
         let mapped = LiveKeySnapshot::build(&km2, 2, [0, 1], [55, 77], [0, 1]);
         assert_eq!(live_fpm_note(&mapped, 0x31), Some((81, 77, 1)));
 
-        // Cb (code 13) transposes by 11 semitones (B pitch class).
+        // Cb (code 13) transposes by -1 semitone (B pitch class, not +11).
         let cb = LiveKeySnapshot::build(&km, 13, [0, 1], [80, 100], [0, 1]);
-        assert_eq!(live_fpm_note(&cb, 0x31), Some((71, 80, 0)));
+        assert_eq!(live_fpm_note(&cb, 0x31), Some((59, 80, 0)));
 
         // Unmapped key in the live keymap produces no note.
         assert_eq!(live_fpm_note(&base, 0x32), None);
