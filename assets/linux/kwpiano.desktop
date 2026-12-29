@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=kwpiano
+Comment=Virtual piano with FreePiano-style keymap, VST and Nocturne engine
+Exec=kwpiano
+Icon=kwpiano
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+StartupNotify=true

@@ -299,13 +299,13 @@ pub(super) fn build_fonts(include_cjk: bool) -> egui::FontDefinitions {
                     Arc::new(egui::FontData::from_blob(Arc::new(bytes), face)),
                 );
                 for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-                    // Keep the bundled Latin fonts primary and use the system
-                    // CJK font only as fallback (matches pre-port UI metrics).
-                    fonts
-                        .families
-                        .entry(family)
-                        .or_default()
-                        .push("cjk".to_owned());
+                    let list = fonts.families.entry(family).or_default();
+                    let entry = "cjk".to_owned();
+                    if crate::os::fonts::cjk_font_primary() {
+                        list.insert(0, entry);
+                    } else {
+                        list.push(entry);
+                    }
                 }
                 break;
             }

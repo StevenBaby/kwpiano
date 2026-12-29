@@ -308,6 +308,8 @@ pub struct kwp {
     last_tick: Instant,
     last_input: Instant,
     ui_scale: f32,
+    /// The dialog/global-style scale last applied (via `os::ui::dialog_scale`).
+    dialog_scale_applied: f32,
     /// Wayland: a window cannot be raised, so a click on an already-open
     /// window closes it and this asks the next frame to re-open it (a fresh
     /// surface is activated by the compositor).
@@ -951,6 +953,7 @@ impl kwp {
             last_tick: Instant::now(),
             last_input: Instant::now() - Duration::from_secs(1),
             ui_scale: 1.0,
+            dialog_scale_applied: 1.0,
             reopen_window: None,
             ui_last_win: None,
             started,

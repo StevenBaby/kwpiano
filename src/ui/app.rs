@@ -421,6 +421,42 @@ impl eframe::App for kwp {
         // optional panels (layout / piano) never feeds back into the text scale.
         let s = (win_w / BASE_W).clamp(0.72, 2.6);
         self.ui_scale = s;
+        // egui's own widgets (context menu, dialogs, tooltips, secondary
+        // viewports) read the global text styles / spacing. The platform
+        // decides whether they follow the main UI scale; when the scale is 1
+        // (Windows) nothing is touched.
+        let ds = crate::os::ui::dialog_scale(s);
+        if (self.dialog_scale_applied - ds).abs() > 0.001 {
+            self.dialog_scale_applied = ds;
+            ctx.all_styles_mut(|style| {
+                let d = egui::Spacing::default();
+                style.spacing.item_spacing = Vec2::new(8.0 * ds, 8.0 * ds);
+                style.spacing.button_padding = Vec2::new(10.0 * ds, 6.0 * ds);
+                style.spacing.icon_width = d.icon_width * ds;
+                style.spacing.icon_width_inner = d.icon_width_inner * ds;
+                style.spacing.icon_spacing = d.icon_spacing * ds;
+                style.spacing.interact_size = d.interact_size * ds;
+                style.spacing.indent = d.indent * ds;
+                style.spacing.menu_spacing = d.menu_spacing * ds;
+                style.spacing.slider_width = d.slider_width * ds;
+                style.spacing.combo_width = d.combo_width * ds;
+                style.spacing.text_edit_width = d.text_edit_width * ds;
+                style.spacing.window_margin = egui::Margin::same((6.0 * ds).round() as i8);
+                style.spacing.menu_margin = egui::Margin::same((6.0 * ds).round() as i8);
+                style.text_styles.insert(
+                    egui::TextStyle::Body,
+                    egui::FontId::new(13.0 * ds, egui::FontFamily::Proportional),
+                );
+                style.text_styles.insert(
+                    egui::TextStyle::Button,
+                    egui::FontId::new(12.5 * ds, egui::FontFamily::Proportional),
+                );
+                style.text_styles.insert(
+                    egui::TextStyle::Small,
+                    egui::FontId::new(11.0 * ds, egui::FontFamily::Proportional),
+                );
+            });
+        }
         if self.perf_log && (self.ui_last_win != Some((win_w, win_h))) {
             self.ui_last_win = Some((win_w, win_h));
             crate::log::log(format!(

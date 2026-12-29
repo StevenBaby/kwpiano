@@ -35,6 +35,11 @@ eframe = { version = "0.38.1", default-features = false, features = [
     "default_fonts",
     "clipboard",
     "links",
+    # Window backends: X11 (Xorg / Xwayland) and Wayland (GNOME, KDE, sway).
+    # Without these winit only builds a bare-stub backend, which fails with
+    # "glutin error: provided native window is not supported".
+    "x11",
+    "wayland",
 ] }
 midir = "0.11"
 # Native file picker for the VST plugin browser.
@@ -86,6 +91,11 @@ kwp-vst2 = { path = "lib/vst2" }
 rfd = { version = "0.18", default-features = false }
 # Pump the editor window message queue on its owning thread.
 winapi = { version = "0.3", features = ["winuser", "wingdi", "shellapi", "libloaderapi", "synchapi", "errhandlingapi", "handleapi", "processthreadsapi", "winbase", "winnt"] }
+
+[target.'cfg(not(windows))'.dependencies]
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# evdev keyboard input: raw /dev/input/event* reads (see src/keys/linux.rs).
+libc = "0.2"
 
 [patch.crates-io]
 asio-sys = { path = "lib/asio" }

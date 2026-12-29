@@ -15,3 +15,8 @@ pub fn cjk_font_candidates() -> Vec<String> {
     .map(|s| s.to_string())
     .collect()
 }
+
+/// Keep the bundled Latin fonts primary on Windows (the UI matches v0.3.0).
+pub fn cjk_font_primary() -> bool {
+    false
+}
