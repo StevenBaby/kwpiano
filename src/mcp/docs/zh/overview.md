@@ -1,6 +1,6 @@
 ## Overview, transport & discovery (`overview`)
 
-kwpiano MCP 是本机运行的 JSON-RPC 2.0 服务（默认 `http://127.0.0.1:47650/mcp`，可在 `/api/info` 或 `app_info` 确认地址与 PID）。
+kwpiano MCP 是本机运行的 JSON-RPC 2.0 服务，**默认关闭**；在 设置 → 高级 → MCP 勾选启用后监听默认 `http://127.0.0.1:47650/mcp`（可在 `/api/info` 或 `app_info` 确认地址与 PID）。
 
 - 协议方法：`initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/read`。
 - `initialize` 返回 `instructions` 和能力声明；标准 MCP 客户端会自动把说明放进上下文。

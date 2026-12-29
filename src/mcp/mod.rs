@@ -5,8 +5,8 @@
 //! and read-only JSON endpoints on `GET /`.
 //!
 //! Host: `KWPIANO_MCP_HOST` env var, else config `mcp_host`, else 127.0.0.1.
-//! Port: `KWPIANO_MCP_PORT` env var, else config `mcp_port`, else 47650.
-//! Set `KWPIANO_MCP_PORT=0` (or config `mcp_port: 0`) to disable.
+//! Port: `KWPIANO_MCP_PORT` env var, else config `mcp_port`, else 0 (disabled by default).
+//! Set `KWPIANO_MCP_PORT=47650` / enable in Settings → Advanced → MCP to start it.
 //! Bind 0.0.0.0 (or a LAN IP) to allow remote debugging; there is no auth.
 
 mod api;

@@ -19,14 +19,14 @@ pub(super) fn host_from_config() -> String {
         .unwrap_or_else(|| "127.0.0.1".to_string())
 }
 
-/// Resolve the port: env > config > default. 0 = disabled.
+/// Resolve the port: env > config > default. 0 = disabled (default).
 pub(super) fn port_from_config() -> u16 {
     if let Ok(v) = std::env::var("KWPIANO_MCP_PORT")
         && let Ok(p) = v.trim().parse::<u16>()
     {
         return p;
     }
-    crate::config::load().mcp_port.unwrap_or(47650)
+    crate::config::load().mcp_port.unwrap_or(0)
 }
 
 fn generate_token() -> String {

@@ -5,7 +5,7 @@ use eframe::egui;
 /// Settings → Advanced → MCP section (enable checkbox, bind host/port, links).
 pub(crate) fn settings_section_ui(ui: &mut eframe::egui::Ui, zh: bool, dim: eframe::egui::Color32) {
     let cfg = crate::config::load();
-    let cur = cfg.mcp_port.unwrap_or(47650);
+    let cur = cfg.mcp_port.unwrap_or(0);
     let mut enabled = cur != 0;
     let mut port = if cur == 0 { 47650 } else { cur };
     let mut host = cfg

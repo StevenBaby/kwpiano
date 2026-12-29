@@ -160,8 +160,8 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vst_plugin: Option<String>,
 
-    /// Local MCP (JSON-RPC over HTTP) server port on 127.0.0.1. None = the
-    /// default (47650); 0 disables it.
+    /// Local MCP (JSON-RPC over HTTP) server port on 127.0.0.1. None/0 =
+    /// disabled by default; enable in Settings → Advanced → MCP (default port 47650).
     #[cfg(feature = "mcp")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_port: Option<u16>,

@@ -1,6 +1,6 @@
 ## Overview, transport & discovery (`overview`)
 
-kwpiano's MCP server is a local JSON-RPC 2.0 over HTTP service (default `http://127.0.0.1:47650/mcp`; confirm host/port and PID with `/api/info` or `app_info`).
+kwpiano's MCP server is a local JSON-RPC 2.0 over HTTP service. It is **disabled by default**; enable it in Settings → Advanced → MCP. Once enabled it listens on `http://127.0.0.1:47650/mcp` by default (confirm host/port and PID with `/api/info` or `app_info`).
 
 - Protocol methods: `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/read`.
 - `initialize` returns `instructions` and capability declarations; standard MCP clients inject the instructions into context automatically.
