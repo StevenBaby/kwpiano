@@ -342,6 +342,25 @@ impl kwp {
                 });
             }
 
+            let restore_label = lang.pick("恢复默认", "Restore default");
+            let restore = ui
+                .add_enabled(!self.keymap.user, egui::Button::new(restore_label))
+                .on_hover_text(if self.keymap.user {
+                    lang.pick(
+                        "自定义键盘映射不可恢复默认",
+                        "Restore default is unavailable for custom keymaps",
+                    )
+                } else {
+                    lang.pick(
+                        "切换回默认键盘映射 kwpiano",
+                        "Switch back to the default kwpiano keymap",
+                    )
+                });
+            if restore.clicked() {
+                self.exit_keymap_edit();
+                self.apply_keymap("kwpiano");
+                egui::Popup::close_all(ui.ctx());
+            }
             let edit_label = if self.keymap_edit {
                 lang.pick("结束编辑", "Finish editing")
             } else {
