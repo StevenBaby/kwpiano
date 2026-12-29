@@ -16,12 +16,13 @@ kwpiano is a Windows piano performance and practice tool: open it and play. It s
 - **User engine models**: in the Prelude / Nocturne engine windows you can save tuned sounds as custom engines, and load, save, save as or clear them.
 - **VST instrument support**: VST3, 64-bit VST2 and 32-bit VST2 instruments, with a built-in plugin manager, plugin editors, and automatic plugin state saving/restoring. The manager has Favorites and Recent tabs: favorites can store independent named states (rename, duplicate, drag to reorder, remove single/all), recent entries are tracked per plugin + state, and fresh loads from the main plugin list never overwrite saved states. Plugin groups are collapsed by default and the active tab / grouping tab is remembered; the Sound menu also provides Favorites and Recent submenus, showing renamed states as `Plugin (State)`.
 - **System sound source**: Microsoft GS Wavetable Synth.
-- **Flexible key mapping**: 104-key and 61-key computer-keyboard layouts with left/right hand zones; import kwpiano `.map` mappings (FreePiano-compatible format) and visually edit key bindings, channels, velocity, octave, key signature and special functions. The Key selector provides 15 keys in circle-of-fifths order (C G D A E B F# C# Cb Gb Db Ab Eb Bb F), and note/chord names are spelled according to the selected key signature.
+- **Flexible key mapping**: 104-key and 61-key computer-keyboard layouts with left/right hand zones; import kwpiano `.map` mappings (FreePiano-compatible format) and visually edit key bindings, channels, velocity, octave, key signature and special functions. The Key selector provides 15 keys ordered around C (`C# F# B E A D G C F Bb Eb Ab Db Gb Cb`, sharps left / flats right), and note/chord names are spelled according to the selected key signature. The Keyboard map menu can restore the default mapping (disabled while a custom user map is active), which also resets the key signature to C.
 - **Song playback and recording**: play FreePiano `.fpm` and Standard MIDI `.mid` / `.midi` files; record and save as `.fpm`; includes progress bar, pause/resume, seek, loop playback, 0.5×–2× playback speed, recent files and close file.
 - **Song export without ffmpeg**: export MIDI / MP3 / WAV / MP4 from the File menu. Built-in LAME (MP3) and OpenH264 + FDK-AAC + MP4 muxer (MP4) encoders work out of the box; optional FFmpeg mode adds NVENC / QSV / AMF hardware encoding when ffmpeg is installed.
 - **Offline video and VST rendering**: MP4 export renders the full UI frame by frame on the GPU at 12–60 fps (including 23.976) up to 4K, with optional audio track, sample rate, bitrate and playback speed; current VST instruments (VST3 / VST2 64-bit / 32-bit VST2) are rendered offline with their loaded state.
 - **Render GPU control**: choose Auto or a specific detected GPU for the main window, and pick a separate GPU for MP4 export without restarting the app.
 - **Friendly interface**: dark/light themes, fullscreen button, Chinese/English switching, adjustable graphics quality, active-note fade time, Sustain button blink hint, window-state memory, no-flash maximized startup, and minimize to tray. Single-instance by default: launching again activates the running window; multiple instances can be allowed in Settings.
+- **Local MCP server & AI-agent control**: built-in local JSON-RPC over HTTP server with a browser dashboard, token authentication and 200+ tools covering computer-keyboard/MIDI performance, FPM/MIDI song playback and recording, settings, keymaps, VST, export, screenshots and diagnostics. Disabled by default; enable live in **Settings → Advanced → MCP**. Includes bilingual (English / Chinese) LLM documentation and a copyable prompt.
 - **Low-latency audio**: WASAPI shared mode, WASAPI exclusive mode and ASIO output.
 - **Portable**: settings, keymaps, user engines, song folder and logs live next to the executable by default; when the program folder is not writable, `%APPDATA%\kwpiano` is used automatically.
 
@@ -32,6 +33,7 @@ kwpiano is a Windows piano performance and practice tool: open it and play. It s
 3. Right-click the main window, or press `Ctrl+,` to open Settings and choose audio output, MIDI input, sound source, keyboard layout, language and interface options.
 4. Use the transport buttons in the top bar to open files, record, play/pause, stop and toggle loop playback; `.fpm`, `.mid` and `.midi` are supported.
 5. To export a song, right-click the main window and choose **File → Export…**; pick MIDI / MP3 / WAV / MP4 and configure format options in the export dialog.
+6. To control kwpiano from an LLM/agent, open **Settings → Advanced → MCP**, enable **Enable MCP server** (off by default), and copy the prompt or dashboard link.
 
 ## Default Computer Keyboard Controls
 
@@ -70,7 +72,9 @@ These bindings can be changed in the right-click Keyboard map menu: switch bundl
 - Open `.fpm`, `.mid` or `.midi` files to play them.
 - Recordings are saved as `.fpm` and can be played directly next launch.
 - Supports pause/resume, drag-to-seek progress, loop playback and remembering the last opened folder.
-- The File menu keeps recent playback and close file shortcuts.
+- FPM files carry embedded keyboard mappings and setting groups. Opening or reopening an `.fpm` applies its embedded keymap and initial group (key signature, velocities, L/R octaves) to the live keyboard; replaying from the start or dragging the progress bar to seek does **not** refresh the keyboard layout.
+- While an FPM is playing you can edit key signature, velocity, keyboard mapping and group settings live: changes apply to both live computer-keyboard performance and to FPM playback, while the song keeps its original recorded physical key positions and highlights. FPM setting-group switches (including group-switch key bindings such as Right Ctrl) are parsed and applied during playback; signed key signatures follow FreePiano's `-4..+7` semitone range.
+- The File menu keeps recent playback, replay-last and close file shortcuts.
 
 ## Song Export
 
@@ -82,6 +86,15 @@ These bindings can be changed in the right-click Keyboard map menu: switch bundl
 - **Export Speed**: 0.5× / 0.75× / 1× / 1.25× / 1.5× / 2×, synchronized with the main playback speed; audio, video duration and the offline UI timeline are all scaled.
 - **Export dialog**: auto-fitting height, Format label, output path picker, overwrite confirmation on every Start click, optional “Auto-overwrite existing file” checkbox (off by default), progress with rendering fps / speed and remaining time, and safe cancellation (existing target files are preserved until a successful export replaces them atomically).
 - **File settings**: “Auto-play after opening a file”, recent-file handling and “Toolbar buttons” visibility can be configured in Settings → File.
+
+## MCP Server and AI Agents
+
+- The local MCP server is **disabled by default**. Enable **Settings → Advanced → MCP → Enable MCP server**; the toggle takes effect immediately (no restart). Host, port and access token are configurable there, and the token can be regenerated. Default endpoint: `http://127.0.0.1:47650/mcp`.
+- All HTTP routes (dashboard, `/api/*` and `/mcp`) require the access token via `?token=`, the `X-KWPIANO-Token` header or `Authorization: Bearer`; a missing or invalid token returns HTTP 403. Dashboard and prompt links in Settings include the token.
+- Browser dashboard (status, config, logs, play panel, docs): `http://127.0.0.1:47650/?token=<token>`.
+- Bilingual LLM docs: English index `GET /api/docs/en/index`, Chinese index `GET /api/docs/index` (or MCP resources `kwpiano://docs/en/index` and `kwpiano://docs/index`); the `docs_get` tool accepts `lang: "en" | "zh"`. Settings includes a copyable LLM prompt pointing at the index.
+- Tools include MIDI/computer-keyboard simulation, FPM/MIDI song transport/recording/metadata, settings/theme/language, channel colors, keymap bind/edit/reset (`keymap_reset`), VST manager, export, screenshots and runtime diagnostics.
+- The server is gated by the default-on Cargo feature `mcp`; build with `--no-default-features --features serde` to exclude it from the executable.
 
 ## System Requirements
 
