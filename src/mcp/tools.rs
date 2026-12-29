@@ -152,28 +152,6 @@ pub(super) fn tool_defs() -> Value {
             }
         },
         {
-            "name": "cards_get",
-            "description": "Get main-window card size overrides (base UI units, multiplied by UI scale) and current effective card sizes in points: stage, layout, piano.",
-            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
-        },
-        {
-            "name": "cards_set",
-            "description": "Resize main-window cards. Fields: stage_w/stage_h, layout_w/layout_h, piano_w/piano_h (base UI units; null resets that dimension), or reset:true to reset all. Width null = full content width; height null = default/automatic. Queued to the UI thread.",
-            "inputSchema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                    "stage_w": {"type": ["number", "null"]},
-                    "stage_h": {"type": ["number", "null"]},
-                    "layout_w": {"type": ["number", "null"]},
-                    "layout_h": {"type": ["number", "null"]},
-                    "piano_w": {"type": ["number", "null"]},
-                    "piano_h": {"type": ["number", "null"]},
-                    "reset": {"type": "boolean"}
-                }
-            }
-        },
-        {
             "name": "viewport_info",
             "description": "egui viewport info for the app's windows (inner/outer rect, maximized, minimized, fullscreen, focused, title).",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
@@ -944,7 +922,7 @@ pub(super) fn tool_defs() -> Value {
         },
         {
             "name": "settings_set",
-            "description": "Apply one or more settings live (applies to the UI/main thread and is persisted). Flat object or {\"patch\": {...}}. Keys: language, theme, dark, volume, reverb, sound_source, builtin_engine, preset, nocturne_preset, vst_path, vst_favorite, midi_input, midi_output, midi_input_channel, midi_output_channel, log_midi_in, log_midi_out, context_menu_terminal, auto_play_on_open, show_save_button, show_save_as_button, qwerty, block_system_hotkeys, background_play, show_splash, close_to_tray, show_tray_icon, allow_multiple_instances, sustain_blink, active_note_decay, active_chord_decay, show_log, graphics_quality, ui_scale, render_gpu, keyboard_layout, show_layout, keymap, piano_view, show_piano, piano_aspect_lock, key_label_style, active_note_style, chord_display_style, key_signature, octave_left, octave_right, velocity_left, velocity_right, sustain_latch, engine_a4, engine_temperament, loop_playback, playback_speed, last_song_dir, audio_api, wasapi_mode, audio_device. See settings_get.options for allowed values.",
+            "description": "Apply one or more settings live (applies to the UI/main thread and is persisted). Flat object or {\"patch\": {...}}. Keys: language, theme, dark, volume, reverb, sound_source, builtin_engine, preset, nocturne_preset, vst_path, vst_favorite, midi_input, midi_output, midi_input_channel, midi_output_channel, log_midi_in, log_midi_out, context_menu_terminal, auto_play_on_open, show_save_button, show_save_as_button, qwerty, block_system_hotkeys, background_play, show_splash, close_to_tray, show_tray_icon, allow_multiple_instances, sustain_blink, active_note_decay, active_chord_decay, show_log, graphics_quality, ui_scale, render_gpu, keyboard_layout, show_layout, keymap, piano_view, show_piano, stage_aspect_lock, layout_aspect_lock, piano_aspect_lock, key_label_style, active_note_style, chord_display_style, key_signature, octave_left, octave_right, velocity_left, velocity_right, sustain_latch, engine_a4, engine_temperament, loop_playback, playback_speed, last_song_dir, audio_api, wasapi_mode, audio_device. See settings_get.options for allowed values.",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": true
@@ -1029,6 +1007,35 @@ pub(super) fn tool_defs() -> Value {
     }
     if let Some(list) = defs.as_array_mut() {
         list.push(json!({
+            "name": "cards_get",
+            "description": "Get main-window card overrides (base UI units, multiplied by UI scale), docking/aspect-lock flags and current effective card sizes in points: stage, layout, piano. Undocked cards are separate OS windows.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        }));
+    }
+    if let Some(list) = defs.as_array_mut() {
+        list.push(json!({
+            "name": "cards_set",
+            "description": "Move, resize, dock/undock or toggle aspect lock per main card. Fields: {stage,layout,piano}_{w,h,x,y} (base UI units; x/y relative to main canvas; null resets that value), {stage,layout,piano}_docked (bool), {stage,layout,piano}_aspect_lock (bool), or reset:true to reset sizes/positions. Width null = full width; height null = default/automatic. Queued to the UI thread and persisted.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "stage_w": {"type": ["number", "null"]}, "stage_h": {"type": ["number", "null"]},
+                    "stage_x": {"type": ["number", "null"]}, "stage_y": {"type": ["number", "null"]},
+                    "stage_docked": {"type": "boolean"}, "stage_aspect_lock": {"type": "boolean"},
+                    "layout_w": {"type": ["number", "null"]}, "layout_h": {"type": ["number", "null"]},
+                    "layout_x": {"type": ["number", "null"]}, "layout_y": {"type": ["number", "null"]},
+                    "layout_docked": {"type": "boolean"}, "layout_aspect_lock": {"type": "boolean"},
+                    "piano_w": {"type": ["number", "null"]}, "piano_h": {"type": ["number", "null"]},
+                    "piano_x": {"type": ["number", "null"]}, "piano_y": {"type": ["number", "null"]},
+                    "piano_docked": {"type": "boolean"}, "piano_aspect_lock": {"type": "boolean"},
+                    "reset": {"type": "boolean"}
+                }
+            }
+        }));
+    }
+    if let Some(list) = defs.as_array_mut() {
+        list.push(json!({
             "name": "docs_get",
             "description": "Get the LLM-facing kwpiano MCP guide (Markdown) in English or Chinese. Omit section for the full guide, or pass a section key such as overview/playback/keyboard/midi_synth/settings_ui/export/vst/keymap_channels_logs/examples. lang defaults to zh; pass lang=en for English.",
             "inputSchema": {
@@ -1085,6 +1092,8 @@ const SETTINGS_KEYS: &[&str] = &[
     "keymap",
     "piano_view",
     "show_piano",
+    "stage_aspect_lock",
+    "layout_aspect_lock",
     "piano_aspect_lock",
     "key_label_style",
     "active_note_style",
@@ -1457,9 +1466,9 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
             let sc = metrics.get("scalars").cloned().unwrap_or(Value::Null);
             json!({
                 "overrides": {
-                    "stage": {"width": cfg.stage_card_w, "height": cfg.stage_card_h},
-                    "layout": {"width": cfg.layout_card_w, "height": cfg.layout_card_h},
-                    "piano": {"width": cfg.piano_card_w, "height": cfg.piano_card_h},
+                    "stage": {"x": cfg.stage_card_x, "y": cfg.stage_card_y, "width": cfg.stage_card_w, "height": cfg.stage_card_h, "aspect_lock": cfg.stage_aspect_lock.unwrap_or(true), "docked": cfg.stage_docked.unwrap_or(true)},
+                    "layout": {"x": cfg.layout_card_x, "y": cfg.layout_card_y, "width": cfg.layout_card_w, "height": cfg.layout_card_h, "aspect_lock": cfg.layout_aspect_lock.unwrap_or(true), "docked": cfg.layout_docked.unwrap_or(true)},
+                    "piano": {"x": cfg.piano_card_x, "y": cfg.piano_card_y, "width": cfg.piano_card_w, "height": cfg.piano_card_h, "aspect_lock": cfg.piano_aspect_lock.unwrap_or(true), "docked": cfg.piano_docked.unwrap_or(true)},
                 },
                 "current": {
                     "stage": {"width": sc.get("stage_card_w").cloned().unwrap_or(Value::Null), "height": sc.get("stage_h").cloned().unwrap_or(Value::Null)},
@@ -1470,9 +1479,19 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
         }
         "cards_set" => {
             let mut patch = serde_json::Map::new();
-            for key in [
-                "stage_w", "stage_h", "layout_w", "layout_h", "piano_w", "piano_h",
-            ] {
+            let num_keys = [
+                "stage_w", "stage_h", "stage_x", "stage_y", "layout_w", "layout_h", "layout_x",
+                "layout_y", "piano_w", "piano_h", "piano_x", "piano_y",
+            ];
+            let bool_keys = [
+                "stage_docked",
+                "stage_aspect_lock",
+                "layout_docked",
+                "layout_aspect_lock",
+                "piano_docked",
+                "piano_aspect_lock",
+            ];
+            for key in num_keys {
                 if let Some(v) = args.get(key) {
                     if v.is_null() || v.as_f64().is_some() {
                         patch.insert(key.to_string(), v.clone());
@@ -1481,11 +1500,20 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
                     }
                 }
             }
+            for key in bool_keys {
+                if let Some(v) = args.get(key) {
+                    if v.is_boolean() {
+                        patch.insert(key.to_string(), v.clone());
+                    } else {
+                        return json!({"error": format!("{key} must be a boolean")});
+                    }
+                }
+            }
             if args.get("reset").and_then(|v| v.as_bool()) == Some(true) {
                 patch.insert("reset".to_string(), json!(true));
             }
             if patch.is_empty() {
-                return json!({"error": "provide stage_w/stage_h/layout_w/layout_h/piano_w/piano_h or reset"});
+                return json!({"error": "provide a card field (w/h/x/y/docked/aspect_lock) or reset"});
             }
             super::viewport::push_action(Action::CardSizesApply {
                 patch: Value::Object(patch).to_string(),

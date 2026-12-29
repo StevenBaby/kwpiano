@@ -522,28 +522,6 @@ impl kwp {
                                 crate::log::log(format!("piano view: {}", v.key()));
                             }
                         }
-                        ui.horizontal(|ui| {
-                            form_label(ui, self.lang.pick("钢琴比例", "Piano ratio"));
-                            let mut aspect = self.piano_aspect_lock;
-                            if ui
-                                .checkbox(
-                                    &mut aspect,
-                                    self.lang.pick(
-                                        "保持真实钢琴宽高比",
-                                        "Lock to real piano aspect ratio",
-                                    ),
-                                )
-                                .on_hover_text(self.lang.pick(
-                                    "按真实钢琴琴键区比例锁定（52 个白键 × 23.5mm 宽 / 150mm 长，宽高比约 8.15:1）；开启时拖动钢琴卡片宽高会联动",
-                                    "Locks the keybed to a real piano ratio (52 white keys × 23.5 mm wide / 150 mm long, ≈ 8.15:1). Dragging the piano card resizes width and height together while enabled",
-                                ))
-                                .changed()
-                            {
-                                self.piano_aspect_lock = aspect;
-                                crate::config::update(|c| c.piano_aspect_lock = Some(aspect));
-                                crate::log::log(format!("piano aspect lock: {aspect}"));
-                            }
-                        });
                         let mut pick_label_style: Option<KeyLabelStyle> = None;
                         ui.horizontal(|ui| {
                             form_label(ui, self.lang.pick("音符", "Notes"));

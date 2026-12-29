@@ -608,7 +608,6 @@ impl kwp {
                         (10.0 * s).round() as i8,
                     ))
                     .show(ui, |ui| {
-                        let content_top = ui.cursor().top();
                         let content_x = ui.cursor().left();
                         let content_w = ui.available_width();
                         let push_sec = |name: &'static str, y0: f32, y1: f32| {
@@ -630,143 +629,95 @@ impl kwp {
                         }
                         ui.add_space(8.0 * s);
 
-                        // Info card on top, the FreePiano computer-keyboard layout in
-                        // the middle, the 88-key piano at the bottom.
-                        let avail_w = ui.available_width();
-                        let t_stage = std::time::Instant::now();
-                        let y_stage0 = ui.cursor().top();
-                        let stage_w = self.card_width(
-                            super::card_resize::CardKind::Stage,
-                            s,
-                            avail_w,
-                            STAGE_MIN_W,
-                        );
-                        let stage_h = self.card_height(
-                            super::card_resize::CardKind::Stage,
-                            STAGE_H,
-                            STAGE_MIN_H,
-                            STAGE_MAX_H,
-                            s,
-                        );
-                        let (stage_row, _) = ui.allocate_exact_size(
-                            egui::vec2(avail_w, stage_h),
+                        // Free-position card canvas: every docked card can be
+                        // dragged (top strip) and resized from all 4 edges/corners.
+                        let canvas_origin = egui::pos2(ui.cursor().left(), ui.cursor().top());
+                        let canvas_w = ui.available_width();
+                        let canvas_h = ui.available_height().max(1.0);
+                        self.last_canvas_size = egui::vec2(canvas_w, canvas_h);
+                        let canvas_base =
+                            egui::vec2((canvas_w / s).max(1.0), (canvas_h / s).max(1.0));
+                        let geoms = self.main_card_geoms(s, canvas_w, canvas_h);
+
+                        // Clicking a card brings it to the front (paint order).
+                        if ui.ctx().input(|i| i.pointer.primary_pressed())
+                            && let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos())
+                        {
+                            let order = self.card_order;
+                            for kind in order.iter().rev() {
+                                if self.card_rects[kind.index()].contains(pos) {
+                                    self.bring_card_to_front(*kind);
+                                    break;
+                                }
+                            }
+                        }
+
+                        let order = self.card_order;
+                        for kind in order {
+                            let idx = kind.index();
+                            let Some(geom) = geoms[idx] else {
+                                self.card_rects[idx] = egui::Rect::NOTHING;
+                                continue;
+                            };
+                            let rect = self.card_geom_rect(geom, canvas_origin, s);
+                            self.card_rects[idx] = rect;
+                            let t_card = std::time::Instant::now();
+                            match kind {
+                                CardKind::Stage => self.paint_stage(ui, s, &snap, dt, rect),
+                                CardKind::Layout => self.paint_layout(ui, s, rect),
+                                CardKind::Piano => self.paint_piano(ui, s, &snap, rect),
+                            }
+                            self.card_resize_handles(ui, rect, s, kind, geom, canvas_base);
+                            if self.perf_log {
+                                let slot = match kind {
+                                    CardKind::Stage => 2,
+                                    CardKind::Layout => 3,
+                                    CardKind::Piano => 4,
+                                };
+                                self.perf_acc[slot] += t_card.elapsed().as_secs_f64() * 1000.0;
+                            }
+                        }
+
+                        // Remember which card (if any) was right-clicked so
+                        // the shared panel context menu can target it.
+                        if ui.ctx().input(|i| i.pointer.secondary_pressed()) {
+                            self.card_menu_target = ui
+                                .ctx()
+                                .input(|i| i.pointer.interact_pos())
+                                .and_then(|pos| self.main_card_at(pos));
+                        }
+                        // Reserve the whole canvas in the layout cursor.
+                        let _ = ui.allocate_exact_size(
+                            egui::vec2(canvas_w, canvas_h),
                             egui::Sense::hover(),
                         );
-                        let stage_rect =
-                            egui::Rect::from_min_size(stage_row.min, egui::vec2(stage_w, stage_h));
-                        self.paint_stage(ui, s, &snap, dt, stage_rect);
-                        self.card_resize_handles(
-                            ui,
-                            stage_rect,
-                            s,
-                            super::card_resize::CardKind::Stage,
-                            avail_w,
-                            STAGE_MIN_W,
-                            STAGE_MIN_H,
-                            STAGE_MAX_H,
-                        );
-                        let y_stage1 = ui.cursor().top();
-                        push_sec("stage", y_stage0, y_stage1);
-                        if self.perf_log {
-                            self.perf_acc[2] += t_stage.elapsed().as_secs_f64() * 1000.0;
-                        }
-                        ui.add_space(8.0 * s);
 
-                        // Reserve room for the piano card below the layout card
-                        // (the status footer lives inside the layout card).
-                        let (piano_w, piano_h) = if self.show_piano {
-                            self.piano_card_effective_size(s, avail_w)
+                        // Natural height used by pending_fit (canonical stack).
+                        let hdr_h = y_hdr1 - y_hdr0;
+                        let stage_fit_h = match self.stage_card.docked {
+                            true => geoms[CardKind::Stage.index()]
+                                .map(|g| g.h)
+                                .unwrap_or(STAGE_H),
+                            false => STAGE_H,
+                        } * s;
+                        let piano_fit_h = if self.show_piano {
+                            self.piano_dims_base(canvas_base.x).1 * s
                         } else {
-                            (0.0, 0.0)
+                            0.0
                         };
-                        let mut reserved = 8.0 * s;
-                        if self.show_piano {
-                            reserved += piano_h;
-                        }
+                        let layout_fit_h = if self.show_layout {
+                            LAYOUT_FIT_H * s
+                        } else {
+                            0.0
+                        };
+                        let mut natural = hdr_h + 8.0 * s + stage_fit_h + 8.0 * s;
                         if self.show_layout {
-                            // Cap the layout card at its natural height; when the
-                            // window is taller the extra space becomes the gap
-                            // between the layout card and the bottom-aligned piano.
-                            let natural_layout = LAYOUT_FIT_H * s;
-                            let default_lh = (ui.available_height() - reserved)
-                                .max(LAYOUT_MIN_H * s)
-                                .min(natural_layout);
-                            let layout_h = self.card_height(
-                                super::card_resize::CardKind::Layout,
-                                default_lh / s,
-                                LAYOUT_MIN_H,
-                                LAYOUT_MAX_H,
-                                s,
-                            );
-                            let layout_w = self.card_width(
-                                super::card_resize::CardKind::Layout,
-                                s,
-                                avail_w,
-                                LAYOUT_MIN_W,
-                            );
-                            let t_layout = std::time::Instant::now();
-                            let y_layout0 = ui.cursor().top();
-                            let (layout_row, _) = ui.allocate_exact_size(
-                                egui::vec2(avail_w, layout_h),
-                                egui::Sense::hover(),
-                            );
-                            let layout_rect = egui::Rect::from_min_size(
-                                layout_row.min,
-                                egui::vec2(layout_w, layout_h),
-                            );
-                            self.paint_layout(ui, s, layout_rect);
-                            self.card_resize_handles(
-                                ui,
-                                layout_rect,
-                                s,
-                                super::card_resize::CardKind::Layout,
-                                avail_w,
-                                LAYOUT_MIN_W,
-                                LAYOUT_MIN_H,
-                                LAYOUT_MAX_H,
-                            );
-                            let y_layout1 = ui.cursor().top();
-                            push_sec("layout", y_layout0, y_layout1);
-                            if self.perf_log {
-                                self.perf_acc[3] += t_layout.elapsed().as_secs_f64() * 1000.0;
-                            }
-                            layout_h_used = layout_h;
-                            ui.add_space(8.0 * s);
+                            natural += layout_fit_h + 8.0 * s;
                         }
-                        if self.show_piano {
-                            let rem = (ui.available_height() - piano_h).max(0.0);
-                            if rem > 0.0 {
-                                ui.add_space(rem);
-                                gap_used = rem;
-                            }
-                            let t_piano = std::time::Instant::now();
-                            let y_piano0 = ui.cursor().top();
-                            let (piano_row, _) = ui.allocate_exact_size(
-                                egui::vec2(avail_w, piano_h),
-                                egui::Sense::hover(),
-                            );
-                            let piano_rect = egui::Rect::from_min_size(
-                                piano_row.min,
-                                egui::vec2(piano_w, piano_h),
-                            );
-                            self.paint_piano(ui, s, &snap, piano_rect);
-                            self.card_resize_handles(
-                                ui,
-                                piano_rect,
-                                s,
-                                super::card_resize::CardKind::Piano,
-                                avail_w,
-                                PIANO_MIN_W,
-                                PIANO_MIN_H,
-                                PIANO_MAX_H,
-                            );
-                            let y_piano1 = ui.cursor().top();
-                            push_sec("piano", y_piano0, y_piano1);
-                            if self.perf_log {
-                                self.perf_acc[4] += t_piano.elapsed().as_secs_f64() * 1000.0;
-                            }
-                        }
-                        content_h = ui.min_rect().bottom() - content_top;
+                        natural += piano_fit_h;
+                        content_h = natural;
+                        layout_h_used = layout_fit_h;
+                        gap_used = 0.0;
                     });
             });
 

@@ -5,6 +5,7 @@
 
 mod app;
 mod app_ptr;
+mod card_dock;
 mod card_resize;
 mod drag_drop;
 mod export_ui;
@@ -190,12 +191,25 @@ pub struct kwp {
     show_layout: bool,
     /// 88-key piano keyboard card at the bottom (on by default).
     show_piano: bool,
-    /// User-resizable main card sizes (base UI units; None = default).
-    stage_card_size: CardSize,
-    layout_card_size: CardSize,
-    piano_card_size: CardSize,
-    /// Lock piano card to the real-piano keybed aspect ratio.
-    piano_aspect_lock: bool,
+    /// User-resizable main card geometry/docking state.
+    stage_card: CardState,
+    layout_card: CardState,
+    piano_card: CardState,
+    /// Z-order of the main cards (last = topmost).
+    card_order: [CardKind; 3],
+    /// Screen-space rects of cards currently docked in the main canvas.
+    card_rects: [Rect; 3],
+    /// Last main-canvas size in points (origin below the header).
+    last_canvas_size: Vec2,
+    /// Whether each undocked card's OS viewport has been opened/centered.
+    card_window_open: [bool; 3],
+    /// Last snapshot for painting undocked card viewports.
+    card_window_snap: crate::synth::StatusSnapshot,
+    /// Debounced config save after native card-window resizes.
+    card_window_dirty: bool,
+    card_window_save_at: Option<Instant>,
+    /// Which card was right-clicked in the main canvas (for the per-card menu).
+    card_menu_target: Option<CardKind>,
     /// Show the native splash pre-window at startup (next launch).
     show_splash: bool,
     /// Flat 2D or projected 3D top-down piano view.
@@ -883,19 +897,41 @@ impl kwp {
             center_settings: false,
             show_layout: cfg.show_layout.unwrap_or(true),
             show_piano: cfg.show_piano.unwrap_or(true),
-            stage_card_size: CardSize {
+            stage_card: CardState {
+                x: cfg.stage_card_x,
+                y: cfg.stage_card_y,
                 w: cfg.stage_card_w,
                 h: cfg.stage_card_h,
+                aspect: cfg.stage_card_aspect,
+                aspect_lock: cfg.stage_aspect_lock.unwrap_or(true),
+                docked: cfg.stage_docked.unwrap_or(true),
             },
-            layout_card_size: CardSize {
+            layout_card: CardState {
+                x: cfg.layout_card_x,
+                y: cfg.layout_card_y,
                 w: cfg.layout_card_w,
                 h: cfg.layout_card_h,
+                aspect: cfg.layout_card_aspect,
+                aspect_lock: cfg.layout_aspect_lock.unwrap_or(true),
+                docked: cfg.layout_docked.unwrap_or(true),
             },
-            piano_card_size: CardSize {
+            piano_card: CardState {
+                x: cfg.piano_card_x,
+                y: cfg.piano_card_y,
                 w: cfg.piano_card_w,
                 h: cfg.piano_card_h,
+                aspect: cfg.piano_card_aspect,
+                aspect_lock: cfg.piano_aspect_lock.unwrap_or(true),
+                docked: cfg.piano_docked.unwrap_or(true),
             },
-            piano_aspect_lock: cfg.piano_aspect_lock.unwrap_or(true),
+            card_order: [CardKind::Stage, CardKind::Layout, CardKind::Piano],
+            card_rects: [Rect::NOTHING; 3],
+            last_canvas_size: Vec2::ZERO,
+            card_window_open: [false; 3],
+            card_window_snap: crate::synth::StatusSnapshot::default(),
+            card_window_dirty: false,
+            card_window_save_at: None,
+            card_menu_target: None,
             show_splash: cfg.show_splash.unwrap_or(true),
             piano_view: PianoView::from_key(cfg.piano_view.as_deref()),
             piano_3d_keys: Vec::with_capacity(88),

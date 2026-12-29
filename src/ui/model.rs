@@ -70,10 +70,64 @@ pub(super) struct MidiInfoEditor {
     pub ppqn: Option<u16>,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct CardSize {
+/// One of the three main dashboard cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CardKind {
+    Stage,
+    Layout,
+    Piano,
+}
+
+impl CardKind {
+    pub(super) const ALL: [CardKind; 3] = [CardKind::Stage, CardKind::Layout, CardKind::Piano];
+
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::Stage => "stage",
+            Self::Layout => "layout",
+            Self::Piano => "piano",
+        }
+    }
+
+    pub(super) fn index(self) -> usize {
+        match self {
+            Self::Stage => 0,
+            Self::Layout => 1,
+            Self::Piano => 2,
+        }
+    }
+}
+
+/// Persisted geometry/docking state for one main card.
+///
+/// Positions and sizes are in UI base units (multiplied by the UI scale):
+/// `x`/`y` are relative to the main canvas top-left; `w` = None means full
+/// content width; `h` = None means the card's default/automatic height.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CardState {
+    pub x: Option<f32>,
+    pub y: Option<f32>,
     pub w: Option<f32>,
     pub h: Option<f32>,
+    /// Outer width/height ratio captured when aspect lock is used
+    /// (piano uses the real-keybed ratio instead).
+    pub aspect: Option<f32>,
+    pub aspect_lock: bool,
+    pub docked: bool,
+}
+
+impl Default for CardState {
+    fn default() -> Self {
+        Self {
+            x: None,
+            y: None,
+            w: None,
+            h: None,
+            aspect: None,
+            aspect_lock: true,
+            docked: true,
+        }
+    }
 }
 
 /// Active tab in the VST plug-in manager window.

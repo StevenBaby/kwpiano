@@ -89,6 +89,15 @@ impl eframe::App for kwp {
                     ("kwpiano-log", self.show_log),
                     ("kwpiano-settings", self.show_settings),
                     ("kwpiano-vst", self.show_vst),
+                    ("kwpiano-card-stage", !self.stage_card.docked),
+                    (
+                        "kwpiano-card-layout",
+                        !self.layout_card.docked && self.show_layout,
+                    ),
+                    (
+                        "kwpiano-card-piano",
+                        !self.piano_card.docked && self.show_piano,
+                    ),
                 ] {
                     if open {
                         let vid = egui::ViewportId::from_hash_of(id);
@@ -113,6 +122,15 @@ impl eframe::App for kwp {
             (self.show_prelude, "Prelude"),
             (self.show_nocturne, "Nocturne"),
             (self.export_dialog.is_some(), "kwpiano-export-dialog"),
+            (!self.stage_card.docked, "kwpiano-card-stage"),
+            (
+                !self.layout_card.docked && self.show_layout,
+                "kwpiano-card-layout",
+            ),
+            (
+                !self.piano_card.docked && self.show_piano,
+                "kwpiano-card-piano",
+            ),
         ] {
             if open {
                 ctx.request_repaint_of(egui::ViewportId::from_hash_of(key));
@@ -366,6 +384,7 @@ impl eframe::App for kwp {
 
         // Lock-free snapshot + glow animation state.
         let snap = self.shared.status.snapshot();
+        self.card_window_snap = snap;
         // Only keep repainting at 60 fps while something visible is actually
         // changing (key glow fade, keycaps, level meters), not merely because a
         // voice is still decaying silently/reverbing.
@@ -538,6 +557,10 @@ impl eframe::App for kwp {
                 && self.hit_layout(pos).is_some()
             {
                 egui::Popup::close_all(ui.ctx());
+                return;
+            }
+            if let Some(kind) = self.card_menu_target {
+                self.card_context_menu(ui, kind);
                 return;
             }
             self.song_file_menu(ui);
@@ -975,6 +998,7 @@ impl eframe::App for kwp {
             }
         });
 
+        self.card_windows(&ctx);
         self.settings_window(&ctx);
 
         self.vst_manager_window(&ctx);
@@ -1076,7 +1100,14 @@ impl kwp {
         } else {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
-        for id in ["kwpiano-log", "kwpiano-settings", "kwpiano-vst"] {
+        for id in [
+            "kwpiano-log",
+            "kwpiano-settings",
+            "kwpiano-vst",
+            "kwpiano-card-stage",
+            "kwpiano-card-layout",
+            "kwpiano-card-piano",
+        ] {
             ctx.send_viewport_cmd_to(
                 egui::ViewportId::from_hash_of(id),
                 egui::ViewportCommand::Visible(false),

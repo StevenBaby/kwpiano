@@ -74,6 +74,7 @@ impl kwp {
         }
         crate::probe::scalar("piano_card_w", rect.width());
         crate::probe::scalar("piano_card_h", rect.height());
+        crate::probe::section("piano_card", rect);
         let p = ui.painter_at(rect);
         let card_r = cr(12.0 * s);
         p.rect_filled(rect, card_r, pal.panel);

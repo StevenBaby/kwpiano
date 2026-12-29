@@ -127,17 +127,45 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_card_h: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_card_x: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_card_y: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_card_aspect: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_aspect_lock: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_docked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_card_w: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_card_h: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_card_x: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_card_y: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_card_aspect: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_aspect_lock: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_docked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub piano_card_w: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub piano_card_h: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piano_card_x: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piano_card_y: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piano_card_aspect: Option<f32>,
     /// Keep the piano keybed at a real acoustic-piano aspect ratio
     /// (52 white keys × 23.5 mm wide / 150 mm long); default true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub piano_aspect_lock: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piano_docked: Option<bool>,
     /// Show the native splash pre-window at startup (default true).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_splash: Option<bool>,
