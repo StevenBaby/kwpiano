@@ -42,7 +42,7 @@ fn open_log_file() {
         let _ = writeln!(
             f,
             "===== kwpiano {} start (pid {}) @ {} =====",
-            crate::version_label(),
+            crate::version_full(),
             std::process::id(),
             local_stamp()
         );
@@ -67,7 +67,10 @@ pub fn log(msg: impl AsRef<str>) {
         }
     }
     if stderr_usable() {
-        eprintln!("kwpiano: {ms:8.1} ms  {msg}");
+        let line = format!("kwpiano: {ms:8.1} ms  {msg}");
+        // Plugin stdio capture owns fd 1/2 on Unix; echo through the OS layer
+        // so the line still reaches the real terminal stderr (not the pipe).
+        crate::os::log::write_stderr(&line);
     }
     if let Ok(mut g) = LOG_FILE.lock()
         && let Some(f) = g.as_mut()
@@ -96,61 +99,45 @@ pub fn clear() {
 }
 
 /// Local wall-clock timestamp `YYYY-MM-DD HH:MM:SS.mmm` for the log file.
-#[cfg(windows)]
 fn local_stamp() -> String {
-    #[repr(C)]
-    struct SystemTime {
-        year: u16,
-        month: u16,
-        day_of_week: u16,
-        day: u16,
-        hour: u16,
-        minute: u16,
-        second: u16,
-        milliseconds: u16,
-    }
-    unsafe extern "system" {
-        fn GetLocalTime(st: *mut SystemTime);
-    }
-    let mut st = SystemTime {
-        year: 0,
-        month: 0,
-        day_of_week: 0,
-        day: 0,
-        hour: 0,
-        minute: 0,
-        second: 0,
-        milliseconds: 0,
-    };
-    unsafe {
-        GetLocalTime(&mut st);
-    }
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
-        st.year, st.month, st.day, st.hour, st.minute, st.second, st.milliseconds
-    )
-}
-
-#[cfg(not(windows))]
-fn local_stamp() -> String {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| format!("unix {}.{:03}", d.as_secs(), d.subsec_millis()))
-        .unwrap_or_else(|_| "unknown".to_string())
+    crate::os::log::local_stamp()
 }
 
 /// True when stderr points at a real console or a redirected file/pipe.
-#[cfg(windows)]
 fn stderr_usable() -> bool {
-    unsafe extern "system" {
-        fn GetStdHandle(std_handle: u32) -> *mut core::ffi::c_void;
-    }
-    const STD_ERROR_HANDLE: u32 = 0xFFFF_FFF4; // (DWORD)-12
-    let h = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
-    !h.is_null() && h as isize != -1
+    crate::os::log::stderr_usable()
 }
 
-#[cfg(not(windows))]
-fn stderr_usable() -> bool {
-    true
+/// Third-party plug-in stdout/stderr capture (Unix): fd 1/2 are replaced with
+/// a pipe and every line read from it lands in this buffer, shown in
+/// Terminal → Plugin tab. Plug-in C/C++ prints (e.g. `[sfizz] ...`) never pass
+/// through `log::log`, so they would otherwise only appear on the terminal.
+static PLUGIN_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+const MAX_PLUGIN_LINES: usize = 800;
+
+pub fn plugin_snapshot() -> Vec<String> {
+    PLUGIN_LINES.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+pub fn clear_plugin() {
+    if let Ok(mut g) = PLUGIN_LINES.lock() {
+        g.clear();
+    }
+}
+
+fn plugin_push(line: &str) {
+    if let Ok(mut g) = PLUGIN_LINES.lock() {
+        g.push(line.to_string());
+        if g.len() > MAX_PLUGIN_LINES {
+            let extra = g.len() - MAX_PLUGIN_LINES;
+            g.drain(..extra);
+        }
+    }
+}
+
+/// Redirect this process's stdout/stderr into a pipe and copy every line into
+/// the plug-in log buffer (also echoed to the original stderr so the terminal
+/// keeps showing it). Call once, as early as possible, before plug-ins load.
+pub fn capture_plugin_stdio() {
+    crate::os::log::capture_plugin_stdio(plugin_push);
 }

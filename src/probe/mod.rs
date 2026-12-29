@@ -134,11 +134,17 @@ pub fn finish_frame(ctx: &Context, ui_scale: f32) {
     let Some(o) = OBSERVER.get() else {
         return;
     };
-    let (inner, native_ppp) = ctx.input(|i| {
+    let (rect, native_ppp) = ctx.input(|i| {
         let v = i.viewport();
-        (v.inner_rect, v.native_pixels_per_point)
+        // `inner_rect` is None on some platforms (Wayland): fall back to the
+        // visible viewport rect so the measurements are not 0x0 there.
+        let rect = v
+            .inner_rect
+            .filter(|r| r.width() > 0.0 && r.height() > 0.0)
+            .unwrap_or_else(|| i.viewport_rect());
+        (rect, v.native_pixels_per_point)
     });
-    let (window_w, window_h) = inner.map(|r| (r.width(), r.height())).unwrap_or((0.0, 0.0));
+    let (window_w, window_h) = (rect.width(), rect.height());
     let ppp = ctx.pixels_per_point();
     o.finish_frame(FrameInfo {
         window_w,

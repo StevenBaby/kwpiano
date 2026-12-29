@@ -4,20 +4,21 @@ mod audio;
 mod config;
 mod engine;
 mod export;
-mod instance;
 mod keymap;
 mod keys;
 mod log;
 #[cfg(feature = "mcp")]
 mod mcp;
 mod midi;
+mod os;
 mod paths;
 mod probe;
 mod song;
-mod splash;
 mod synth;
 mod ui;
 mod vst;
+
+pub(crate) use os::{instance, splash};
 
 /// Cargo profile this binary was built with: `debug`, `fast` or `release`.
 pub fn build_profile() -> &'static str {
@@ -55,9 +56,38 @@ fn build_tag() -> &'static str {
     }
 }
 
-/// Version text shown in the UI/logs: `v0.3.0` for releases,
-/// `v0.3.0 fast 2026-12-29 15:39:17` for fast builds,
-/// `v0.3.0 debug 2026-12-29 15:39:17` for dev builds.
+/// Version string for MCP `app_info` / `/api/info` / initialize: `0.4.0` for
+/// releases, `0.4.0 fast 2026-12-29 15:39:17` for fast builds.
+pub fn version_full() -> String {
+    let label = version_label();
+    label.strip_prefix('v').unwrap_or(&label).to_string()
+}
+
+/// One-line build fingerprint for logs / diagnostics ("备查"): version,
+/// profile, commit and target.
+pub fn build_info_line() -> String {
+    let mut s = format!("build {} ({})", version_full(), build_profile());
+    if let Some(c) = build_commit() {
+        s.push_str(&format!(" commit {c}"));
+    }
+    s.push_str(&format!(" target {}", build_target()));
+    s
+}
+
+/// Build metadata as JSON for MCP `app_info` / `/api/info`.
+pub fn build_info_json() -> serde_json::Value {
+    serde_json::json!({
+        "profile": build_profile(),
+        "time": build_time(),
+        "debug": is_debug_build(),
+        "commit": build_commit(),
+        "target": build_target(),
+    })
+}
+
+/// Version text shown in the UI/logs: `v0.4.0` for releases,
+/// `v0.4.0 fast 2026-12-29 15:39:17` for fast builds,
+/// `v0.4.0 debug 2026-12-29 15:39:17` for dev builds.
 pub fn version_label() -> String {
     let base = format!("v{}", env!("CARGO_PKG_VERSION"));
     if !is_debug_build() {
@@ -69,8 +99,8 @@ pub fn version_label() -> String {
     }
 }
 
-/// Main-window title: `kwpiano v0.3.0` (release) or
-/// `kwpiano v0.3.0 fast 2026-12-29 15:39:17` (fast build).
+/// Main-window title: `kwpiano v0.4.0` (release) or
+/// `kwpiano v0.4.0 fast 2026-12-29 15:39:17` (fast build).
 pub fn window_title() -> String {
     format!("kwpiano {}", version_label())
 }
@@ -83,14 +113,6 @@ use eframe::egui;
 /// Window/taskbar icon (512x512 RGBA), reused from the keytone icon asset.
 const ICON_SIZE: u32 = 512;
 const ICON_RGBA: &[u8] = include_bytes!("icon.rgba");
-
-/// Ask hybrid-GPU Windows drivers to render this OpenGL app on the discrete
-/// GPU. Intel Iris Xe's OpenGL driver has known windowed flicker/artifact bugs
-/// on Windows 10/11; NVIDIA/AMD drivers do not. Ignored on single-GPU systems.
-#[unsafe(no_mangle)]
-pub static mut NvOptimusEnablement: u32 = 0;
-#[unsafe(no_mangle)]
-pub static mut AmdPowerXpressRequestHighPerformance: u32 = 0;
 
 /// `--splash-preview[=seconds]` or `KWPIANO_SPLASH_PREVIEW[=seconds]` shows the
 /// native splash alone (default 6 s) for visual tuning.
@@ -113,7 +135,15 @@ fn splash_preview_secs() -> Option<f64> {
     raw.parse::<f64>().ok().map(|s| s.clamp(0.5, 120.0))
 }
 
-/// Build a DX12/wgpu instance + adapter + device without enumerating every
+/// GPU backends wgpu uses on this platform: DX12 on Windows, Vulkan on Linux.
+pub(crate) const WGPU_BACKENDS: eframe::wgpu::Backends = os::wgpu::WGPU_BACKENDS;
+
+/// Human-readable name for `WGPU_BACKENDS`, used in the startup log.
+pub(crate) const fn wgpu_backend_name() -> &'static str {
+    os::wgpu::wgpu_backend_name()
+}
+
+/// Build a wgpu instance + adapter + device without enumerating every
 /// adapter when possible (adapter enumeration can take ~1s on hybrid/eGPU
 /// systems). Target GPU is matched by trying high-performance/low-power
 /// request_adapter first, falling back to enumeration only when needed.
@@ -123,7 +153,7 @@ pub(crate) fn build_fast_wgpu_existing(
     use eframe::wgpu;
     let started = std::time::Instant::now();
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    setup.instance_descriptor.backends = WGPU_BACKENDS;
     let desc_builder = setup.device_descriptor.clone();
     let instance = wgpu::Instance::new(setup.instance_descriptor);
     let t_inst = started.elapsed();
@@ -154,7 +184,7 @@ pub(crate) fn build_fast_wgpu_existing(
         if found.is_none() {
             let t_enum = std::time::Instant::now();
             log::log("startup: wgpu falling back to full adapter enumeration");
-            let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12));
+            let adapters = pollster::block_on(instance.enumerate_adapters(WGPU_BACKENDS));
             log::log(format!(
                 "startup: wgpu enumerate_adapters in {:.1} ms",
                 t_enum.elapsed().as_secs_f64() * 1000.0
@@ -171,7 +201,7 @@ pub(crate) fn build_fast_wgpu_existing(
             force_fallback_adapter: false,
             apply_limit_buckets: false,
         }))
-        .map_err(|e| format!("no high-performance DX12 adapter: {e}"))?
+        .map_err(|e| format!("no high-performance GPU adapter: {e}"))?
     };
     let adapter_name = adapter.get_info().name;
     let device_desc = desc_builder(&adapter);
@@ -204,12 +234,16 @@ fn main() -> eframe::Result<()> {
     }
     let started = Instant::now();
     log::init(started);
+    // Capture third-party plug-in stdout/stderr (sfizz etc.) into the
+    // Terminal → Plugin tab (Unix: fd 1/2 are redirected into a pipe).
+    log::capture_plugin_stdio();
     splash::init_process_dpi();
     log::log(format!(
         "kwpiano {} starting (pid {})",
-        version_label(),
+        version_full(),
         std::process::id()
     ));
+    log::log(build_info_line());
     // Launched by an external restart hook (e.g. MCP app_restart): let the old
     // process send its response and drop its single-instance mutex before we
     // initialize audio.
@@ -289,7 +323,7 @@ fn main() -> eframe::Result<()> {
         cfg.theme.as_deref().unwrap_or("dark(default)"),
         cfg.language.as_deref().unwrap_or("system"),
         cfg.sound_source.as_deref().unwrap_or("synth"),
-        cfg.audio_host.as_deref().unwrap_or("WASAPI"),
+        cfg.audio_host.as_deref().unwrap_or("auto"),
         cfg.wasapi_mode.as_deref().unwrap_or("shared"),
         cfg.render_gpu.as_deref().unwrap_or("auto"),
         cfg.graphics_quality.as_deref().unwrap_or("high(default)"),
@@ -313,11 +347,11 @@ fn main() -> eframe::Result<()> {
     log::log(format!(
         "startup: renderer plan = {} · env KWPIANO_RENDERER={} KWPIANO_GL_DISCRETE={}",
         if use_wgpu {
-            "wgpu (DX12)"
+            format!("wgpu ({})", wgpu_backend_name())
         } else if gpu_discrete {
-            "glow (discrete GPU requested)"
+            "glow (discrete GPU requested)".to_string()
         } else {
-            "glow (auto GPU)"
+            "glow (auto GPU)".to_string()
         },
         env_renderer
             .as_deref()
@@ -329,10 +363,7 @@ fn main() -> eframe::Result<()> {
             .unwrap_or("<unset>"),
     ));
     if gpu_discrete {
-        unsafe {
-            NvOptimusEnablement = 1;
-            AmdPowerXpressRequestHighPerformance = 1;
-        }
+        os::gpu::request_discrete_gpu();
         log::log("startup: exported NvOptimusEnablement / AmdPowerXpressRequestHighPerformance");
     }
 
@@ -369,6 +400,7 @@ fn main() -> eframe::Result<()> {
                     48_000,
                     fav_blob.is_none(),
                     fav_blob,
+                    cfg.vst_async_load.unwrap_or(true),
                 ))
             }
             None => {
@@ -447,7 +479,7 @@ fn main() -> eframe::Result<()> {
                 ));
                 if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut wgpu_options.wgpu_setup
                 {
-                    setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+                    setup.instance_descriptor.backends = WGPU_BACKENDS;
                     if let Some(target) = selected_adapter.clone() {
                         setup.native_adapter_selector =
                             Some(std::sync::Arc::new(move |adapters, _surface| {
@@ -519,7 +551,18 @@ fn main() -> eframe::Result<()> {
     // third-party driver or plug-in teardown, leaving a hidden zombie process
     // that blocks the single-instance guard on the next launch.
     log::log(format!("shutdown: forcing process exit (code {exit_code})"));
-    std::process::exit(exit_code);
+    exit_now(exit_code);
+}
+
+/// Exit without running atexit / C++ static destructors.
+///
+/// On Linux `std::process::exit` runs the static destructors, which triggers
+/// sfizz's LeakDetector assert (the plug-in instance is still alive — we
+/// deliberately don't tear it down, teardown can hang) → SIGTRAP coredump.
+/// `_exit(2)` skips those handlers. Used by the main shutdown path and by the
+/// MCP `app_restart` / `app_quit` tools.
+pub fn exit_now(code: i32) -> ! {
+    os::system::exit_now(code)
 }
 
 #[cfg(test)]

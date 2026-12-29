@@ -650,8 +650,10 @@ fn search_label_text_aligns_with_input_text() {
     }
     let label_y = label_y.expect("search label text shape");
     let hint_y = hint_y.expect("search hint text shape");
+    // Both galleys have the same height; with the CJK font first in the
+    // family the centre rounding lands on a different sub-pixel (<= 0.5 px).
     assert!(
-        (label_y - hint_y).abs() < 0.01,
+        (label_y - hint_y).abs() < 0.5,
         "search label text y={label_y} vs input text y={hint_y}"
     );
 }

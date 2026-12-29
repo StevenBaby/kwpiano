@@ -4,7 +4,13 @@ impl kwp {
     /// Open the VST Plugins window, or bring the existing one to the front.
     pub(super) fn open_vst_manager_window(&mut self, ctx: &egui::Context) {
         if self.show_vst {
-            raise_viewport(ctx, "kwpiano-vst");
+            raise_existing_window(
+                &mut self.show_vst,
+                &mut self.reopen_window,
+                ctx,
+                "kwpiano-vst",
+                "vst",
+            );
         } else {
             self.show_vst = true;
             self.center_vst = true;
@@ -123,7 +129,7 @@ impl kwp {
 
     pub(super) fn sound_label(&self) -> String {
         if self.source_gs {
-            "Microsoft GS Wavetable Synth".to_string()
+            crate::ui::gs_display_name().to_string()
         } else if self.source_vst {
             self.vst_display_name()
                 .unwrap_or_else(|| self.lang.pick("VST 插件", "VST plugin").to_string())
@@ -183,7 +189,7 @@ impl kwp {
         crate::log::log(format!(
             "sound source: {}",
             match src {
-                SoundSource::Gs => "Microsoft GS Wavetable Synth".to_string(),
+                SoundSource::Gs => crate::ui::gs_display_name().to_string(),
                 SoundSource::Vst => self
                     .vst_display_name()
                     .unwrap_or_else(|| "VST3".to_string()),
@@ -423,8 +429,13 @@ impl kwp {
             }
         ));
         self.vst_error = None;
-        let preload =
-            crate::vst::spawn_preload(path.to_path_buf(), sr, restore_base, favorite_blob);
+        let preload = crate::vst::spawn_preload(
+            path.to_path_buf(),
+            sr,
+            restore_base,
+            favorite_blob,
+            self.vst_async_load,
+        );
         self.vst_load = Some(VstLoadJob {
             path: preload.path,
             started: preload.started,
@@ -1104,7 +1115,7 @@ impl kwp {
             // and cached for subsequent scans).
             let _ = tx.send(entries.clone());
             let main_exe = std::env::current_exe().unwrap_or_default();
-            let worker_exe = crate::vst::bridge_worker_path();
+            let worker_exe = crate::os::vst::vst2::bridge_worker_path();
             let mut jobs: Vec<(usize, PathBuf, crate::vst::VstFormat)> = Vec::new();
             for (i, e) in entries.iter().enumerate() {
                 let needs_kind = e.kind == crate::vst::VstKind::Unknown;
@@ -1378,6 +1389,15 @@ impl kwp {
     /// Per-frame VST housekeeping: scan results, audio-side errors, editor
     /// window events, parameter-edit service and sample-rate changes.
     pub(super) fn poll_vst_runtime(&mut self, ctx: &egui::Context) {
+        // Linux: the plug-in editor lives on this (UI) thread; pump its
+        // platform events once per frame while it is open.
+        if crate::os::vst::editor_needs_ui_service()
+            && let Some(inst) = self.shared.vst.instance()
+            && inst.editor_is_open()
+        {
+            inst.service_editor();
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
         self.poll_vst_load(ctx);
         self.poll_vst_state_apply(ctx);
         // Scan worker result (initial list, then incremental vendor updates).

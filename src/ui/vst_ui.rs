@@ -1351,7 +1351,7 @@ impl kwp {
                     if do_folder {
                         if let Some(dir) = crate::vst::user_vst_dir() {
                             let _ = std::fs::create_dir_all(&dir);
-                            let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                            crate::os::shell::open_dir(&dir);
                         }
                     }
                     if do_browse {

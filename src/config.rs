@@ -253,6 +253,11 @@ pub struct Config {
     /// Show the Terminal item in the main window right-click menu.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_menu_terminal: Option<bool>,
+    /// Linux: load the VST on a worker thread (async). false = load on the
+    /// UI/main thread (blocks the UI but is the fallback if a plug-in
+    /// misbehaves off-main). Default true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vst_async_load: Option<bool>,
     /// Key signature name: "C" (default), "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_signature: Option<String>,

@@ -369,28 +369,43 @@ impl kwp {
             }
             self.song_meta_rev = rev;
         }
-        crate::probe::window_tick("song-meta");
         const META_W: f32 = 420.0;
         const META_H: f32 = 288.0;
         let lang = self.lang;
-        let mut ed = self.song_meta_editor.clone().unwrap();
+        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let meta_w = META_W * s;
+        let meta_h = META_H * s;
         let viewport_id = egui::ViewportId::from_hash_of("kwpiano-song-meta");
         let mut builder = egui::ViewportBuilder::default()
             .with_title(lang.pick("FPM 文件信息", "FPM file info"))
             .with_icon(app_icon())
             .with_transparent(false)
-            .with_inner_size([META_W, META_H])
-            .with_min_inner_size([360.0, 280.0]);
+            .with_inner_size([meta_w, meta_h])
+            .with_min_inner_size([360.0 * s, 280.0 * s]);
         if self.center_song_meta {
             self.center_song_meta = false;
-            if let Some(pos) = centered_viewport_pos(ctx, META_W, META_H) {
+            if let Some(pos) = centered_viewport_pos(ctx, meta_w, meta_h) {
                 builder = builder.with_position(pos);
             }
         }
+        ctx.show_viewport_deferred(viewport_id, builder, |ui, _class| {
+            crate::ui::app_ptr::with_app(|app| app.song_meta_window_ui(ui));
+        });
+    }
+
+    /// Body of the FPM file info window (deferred viewport: own pass).
+    fn song_meta_window_ui(&mut self, ui: &mut egui::Ui) {
+        crate::probe::window_tick("song-meta");
+        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let lang = self.lang;
+        let mut ed = match self.song_meta_editor.clone() {
+            Some(e) => e,
+            None => return,
+        };
         let mut close_requested = false;
         let mut accept = false;
         let mut cancel = false;
-        ctx.show_viewport_immediate(viewport_id, builder, |ui, _class| {
+        {
             if ui.ctx().input(|i| i.viewport().close_requested()) {
                 close_requested = true;
             }
@@ -405,7 +420,7 @@ impl kwp {
                 .frame(
                     egui::Frame::NONE
                         .fill(bg)
-                        .inner_margin(egui::Margin::same(16)),
+                        .inner_margin(egui::Margin::same((16.0 * s).round() as i8)),
                 )
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
@@ -427,7 +442,7 @@ impl kwp {
                         }
                     });
                 });
-        });
+        }
         if accept {
             let meta = crate::song::SongMeta {
                 title: ed.title.trim().to_string(),
@@ -445,5 +460,7 @@ impl kwp {
         } else {
             self.song_meta_editor = Some(ed);
         }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
     }
 }

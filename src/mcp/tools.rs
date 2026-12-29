@@ -122,6 +122,18 @@ pub(super) fn tool_defs() -> Value {
             }
         },
         {
+            "name": "plugin_log_get",
+            "description": "Read the captured third-party plug-in (VST) stdout/stderr buffer (Terminal → Plugin tab). clear=true empties it first.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "lines": {"type": "integer", "default": 200},
+                    "clear": {"type": "boolean", "default": false}
+                },
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "ui_open",
             "description": "Open (or raise) one of the app's secondary windows: settings | log | vst | prelude | nocturne.",
             "inputSchema": {
@@ -764,7 +776,7 @@ pub(super) fn tool_defs() -> Value {
         },
         {
             "name": "terminal",
-            "description": "Terminal controls: tab=output|midi_in|midi_out|mcp, clear=output|midi_in|midi_out|all.",
+            "description": "Terminal controls: tab=output|midi_in|midi_out|mcp|plugin, clear=output|midi_in|midi_out|plugin|all.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"tab": {"type": "string"}, "clear": {"type": "string"}}
@@ -1318,6 +1330,15 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
             let start = lines.len().saturating_sub(n);
             json!({"lines": lines[start..]})
         }
+        "plugin_log_get" => {
+            if args.get("clear").and_then(|v| v.as_bool()).unwrap_or(false) {
+                crate::log::clear_plugin();
+            }
+            let n = args.get("lines").and_then(|v| v.as_u64()).unwrap_or(200) as usize;
+            let lines = crate::log::plugin_snapshot();
+            let start = lines.len().saturating_sub(n);
+            json!({"lines": lines[start..], "total": lines.len()})
+        }
         "ui_open" => {
             let w = args.get("window").and_then(|v| v.as_str()).unwrap_or("");
             super::viewport::push_ui_request(w, true)
@@ -1342,7 +1363,7 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
         "app_quit" => {
             std::thread::spawn(|| {
                 std::thread::sleep(std::time::Duration::from_millis(50));
-                std::process::exit(0);
+                crate::exit_now(0);
             });
             json!({"ok": true})
         }
@@ -2647,7 +2668,8 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
             let cfg = crate::config::load();
             let data_dir = crate::paths::data_dir();
             json!({
-                "version": env!("CARGO_PKG_VERSION"),
+                "version": crate::version_full(),
+                "build": crate::build_info_json(),
                 "window_title": crate::window_title(),
                 "pid": std::process::id(),
                 "config_path": crate::config::config_path().map(|p| p.display().to_string()),
@@ -2700,7 +2722,7 @@ pub(super) fn handle_request(req: &Value) -> Option<Value> {
         "initialize" => json!({
             "protocolVersion": "2025-03-26",
             "capabilities": {"tools": {}, "resources": {}},
-            "serverInfo": {"name": "kwpiano", "version": env!("CARGO_PKG_VERSION")},
+            "serverInfo": {"name": "kwpiano", "version": crate::version_full()},
             "instructions": super::docs::initialize_instructions()
         }),
         "tools/list" => json!({"tools": tool_defs()}),

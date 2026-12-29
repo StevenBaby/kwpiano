@@ -97,7 +97,7 @@ const DIGCF_DEVICEINTERFACE: u32 = 0x0000_0010;
 const SPDRP_DEVICEDESC: u32 = 0x0000_0000;
 const SPDRP_FRIENDLYNAME: u32 = 0x0000_000C;
 
-pub(super) struct RawKeyboards {
+pub(crate) struct RawKeyboards {
     hwnd: HWND,
     class_name: Vec<u16>,
     hinst: HINSTANCE,
@@ -106,7 +106,7 @@ pub(super) struct RawKeyboards {
 }
 
 impl RawKeyboards {
-    pub(super) fn open() -> Option<Self> {
+    pub(crate) fn open() -> Option<Self> {
         unsafe {
             let hinst = GetModuleHandleW(ptr::null());
             let class_name: Vec<u16> = "KwpianoRawKeyboard\0".encode_utf16().collect();
@@ -161,7 +161,7 @@ impl RawKeyboards {
         }
     }
 
-    pub(super) fn poll(&mut self) {
+    pub(crate) fn poll(&mut self) {
         unsafe {
             let mut msg: MSG = std::mem::zeroed();
             while PeekMessageW(&mut msg, self.hwnd, 0, 0, PM_REMOVE) != 0 {
@@ -172,7 +172,7 @@ impl RawKeyboards {
         }
     }
 
-    pub(super) fn device_for_vk(&self, vk: u16) -> Option<&str> {
+    pub(crate) fn device_for_vk(&self, vk: u16) -> Option<&str> {
         self.last_vk.get(&vk).map(String::as_str)
     }
 
@@ -399,7 +399,7 @@ fn fallback_name(path: &str) -> String {
 /// keyboard-hook callbacks while our own window is in the foreground, which
 /// breaks system-hotkey blocking and the numpad-Enter hook.  (winit registers
 /// keyboard raw input at event-loop creation; call this after it.)
-pub(super) fn unregister_raw_keyboard() {
+pub(crate) fn unregister_raw_keyboard() {
     unsafe {
         let rid = RAWINPUTDEVICE {
             usUsagePage: 0x01,

@@ -30,6 +30,8 @@ pub(super) enum LogTab {
     MidiOut,
     #[cfg(feature = "mcp")]
     Mcp,
+    /// Third-party plug-in stdout/stderr (captured from fd 1/2).
+    Plugin,
 }
 
 /// Active tab in the main settings window (grouped by setting type).
@@ -154,7 +156,7 @@ pub(super) enum RenderGpu {
     /// System-default OpenGL GPU (fastest startup).
     #[default]
     Auto,
-    /// Explicit DX12/wgpu adapter picked by name.
+    /// Explicit wgpu adapter picked by name.
     Adapter(String),
     /// Legacy config value.
     Discrete,

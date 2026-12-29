@@ -11,7 +11,7 @@ exclude = ["lib/asio"]
 resolver = "3"
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 
 [features]
 default = ["serde", "mcp"]
@@ -22,9 +22,9 @@ serde = []
 mcp = []
 
 [dependencies]
-# "asio" adds the ASIO output host (Windows). lib/asio below supplies the
-# pre-generated ASIO bindings so the build does not need LLVM/libclang.
-cpal = { version = "0.18.2", features = ["asio"] }
+# On Windows the "asio" feature adds the ASIO output host (see the
+# [target.'cfg(windows)'.dependencies] block below + the local asio-sys patch).
+cpal = { version = "0.18.2" }
 crossbeam-queue = "0.3"
 flate2 = "1"
 encoding_rs = "0.8"
@@ -37,17 +37,13 @@ eframe = { version = "0.38.1", default-features = false, features = [
     "links",
 ] }
 midir = "0.11"
-kwp-vst2 = { path = "lib/vst2" }
 # Native file picker for the VST plugin browser.
 rfd = { version = "0.18", default-features = false }
 # Direct window geometry access for saving/restoring the last window state.
 winit = "0.30"
-# Pump the editor window message queue on its owning thread.
-winapi = { version = "0.3", features = ["winuser", "wingdi", "shellapi", "libloaderapi", "synchapi", "errhandlingapi", "handleapi", "processthreadsapi", "winbase", "winnt"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # WASAPI exclusive output stream (shared/ASIO output uses cpal).
-wasapi = "0.28"
 vst3-host = { version = "0.12.0", default-features = false }
 # Built-in encoders so MP3/MP4 export works without an external ffmpeg.
 openh264 = "0.9.10"
@@ -79,6 +75,17 @@ debug = 1
 
 [build-dependencies]
 winresource = "0.1.34"
+
+# Windows-only pieces live behind target gates so the crate builds on Linux:
+# the ASIO host (cpal feature + vendored SDK bindings), WASAPI, and the VST2
+# host. Nothing below is compiled for non-Windows targets.
+[target.'cfg(windows)'.dependencies]
+cpal = { version = "0.18.2", features = ["asio"] }
+wasapi = "0.28"
+kwp-vst2 = { path = "lib/vst2" }
+rfd = { version = "0.18", default-features = false }
+# Pump the editor window message queue on its owning thread.
+winapi = { version = "0.3", features = ["winuser", "wingdi", "shellapi", "libloaderapi", "synchapi", "errhandlingapi", "handleapi", "processthreadsapi", "winbase", "winnt"] }
 
 [patch.crates-io]
 asio-sys = { path = "lib/asio" }

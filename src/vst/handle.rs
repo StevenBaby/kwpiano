@@ -1,4 +1,5 @@
 use super::*;
+use crate::os::vst::vst2::{Vst2EditorHandle, Vst2Plugin, Vst2RenderScratch};
 
 /// Convert one piano event into 1–2 raw 3-byte MIDI messages (channel 1).
 pub fn msg_to_midi3(msg: SynthMsg) -> ([Midi3; 2], usize) {
@@ -42,10 +43,7 @@ pub fn msg_to_midi3(msg: SynthMsg) -> ([Midi3; 2], usize) {
 /// Per-audio-thread scratch storage for plug-in processing.
 pub struct VstRenderScratch {
     v3_buffers: Option<AudioBuffers>,
-    v2: Vst2Scratch,
-    bridge_buf: Box<[f32; V2_BLOCK_FRAMES * 2]>,
-    bridge_len: usize,
-    bridge_pos: usize,
+    v2: Vst2RenderScratch,
     owner: usize,
 }
 
@@ -53,10 +51,7 @@ impl Default for VstRenderScratch {
     fn default() -> Self {
         Self {
             v3_buffers: None,
-            v2: Vst2Scratch::default(),
-            bridge_buf: Box::new([0.0; V2_BLOCK_FRAMES * 2]),
-            bridge_len: 0,
-            bridge_pos: 0,
+            v2: Vst2RenderScratch::default(),
             owner: 0,
         }
     }
@@ -69,8 +64,9 @@ impl Default for VstRenderScratch {
 #[derive(Clone)]
 enum VstInner {
     Vst3(Arc<VstInstance>),
-    Vst2(Arc<Vst2Instance>),
-    Vst2_32(Arc<Vst2Bridge>),
+    /// A VST2 plug-in (64-bit in-process, or the 32-bit bridge worker): the
+    /// platform backend hides which one it is.
+    Vst2(Arc<Vst2Plugin>),
 }
 
 enum EditorCmd {
@@ -95,10 +91,37 @@ struct EditorHostState {
 struct EditorHost {
     tx: Mutex<std::sync::mpsc::Sender<EditorCmd>>,
     state: Arc<EditorHostState>,
+    /// Linux has no editor thread: the plug-in is loaded and its editor is
+    /// created/serviced on the UI thread itself (JUCE requires the main
+    /// thread for its GUI). This holds that thread's editor state. On Windows
+    /// the editor host thread owns the editor instead (None).
+    local: Option<Mutex<LocalEditor>>,
 }
+
+/// Per-thread editor state for the single-threaded Linux path.
+struct LocalEditor {
+    inner: Option<VstInner>,
+    win: Option<VstEditorWindow>,
+}
+
+// SAFETY: `LocalEditor` is only ever created on platforms whose editor lives on
+// the UI thread (Linux, where `VstEditorWindow` is `Send`). On Windows the
+// `local` slot is always `None` (the editor window has a raw HWND and is owned
+// by the plug-in's editor thread), so its handle is never shared cross-thread.
+unsafe impl Send for LocalEditor {}
 
 impl EditorHost {
     fn send_cmd(&self, cmd: EditorCmd) -> bool {
+        // Linux runs editor commands on this (UI/main) thread synchronously
+        // (JUCE plug-in GUIs assert when attached from a worker thread);
+        // Windows hands them to the plug-in's editor thread.
+        if let Some(local) = self.local.as_ref() {
+            if let Ok(mut local) = local.lock() {
+                Self::local_cmd(&mut local, &self.state, cmd);
+                return true;
+            }
+            return false;
+        }
         if let Ok(tx) = self.tx.lock() {
             tx.send(cmd).is_ok()
         } else {
@@ -108,6 +131,82 @@ impl EditorHost {
 
     fn send(&self, cmd: EditorCmd) {
         let _ = self.send_cmd(cmd);
+    }
+
+    /// Single-threaded (Linux) editor command handling.
+    fn local_cmd(local: &mut LocalEditor, state: &EditorHostState, cmd: EditorCmd) {
+        match cmd {
+            EditorCmd::Open => {
+                if local.win.is_none()
+                    && let Some(inner) = local.inner.as_ref()
+                {
+                    match open_inner_editor(inner) {
+                        Ok(w) => {
+                            local.win = Some(w);
+                            state.open.store(true, Ordering::Release);
+                            if let Some(win) = local.win.as_mut() {
+                                win.service();
+                            }
+                        }
+                        Err(e) => {
+                            state.open.store(false, Ordering::Release);
+                            if let Ok(mut g) = state.error.lock() {
+                                *g = Some(e);
+                            }
+                        }
+                    }
+                }
+            }
+            EditorCmd::Close => {
+                if let Some(mut w) = local.win.take() {
+                    w.close();
+                }
+                state.open.store(false, Ordering::Release);
+                state.in_front.store(false, Ordering::Release);
+            }
+            EditorCmd::Raise => {}
+            EditorCmd::ApplyState { blob, done } => {
+                // Linux keeps the plug-in on this thread, so the state is
+                // applied inline; the caller still gets its reply channel.
+                let res = match local.inner.as_ref() {
+                    Some(inner) => apply_state_inner(inner, &blob),
+                    None => Err("plug-in not loaded".to_string()),
+                };
+                let _ = done.send(res);
+            }
+        }
+    }
+
+    /// Per-frame editor service: on Linux the UI thread pumps the plug-in's
+    /// own window events; on Windows the editor thread services its window, so
+    /// there is nothing to do here.
+    fn service(&self) {
+        let Some(local) = self.local.as_ref() else {
+            return;
+        };
+        if let Ok(mut local) = local.lock() {
+            // JUCE / VSTGUI editors only paint while the IRunLoop is being
+            // serviced: pump it every frame on this (UI) thread.
+            if let Some(VstInner::Vst3(v)) = local.inner.as_ref() {
+                v.service_run_loop();
+            }
+            if let Some(w) = local.win.as_mut() {
+                w.service();
+            }
+            let still_open = local
+                .win
+                .as_ref()
+                .is_some_and(|w| w.is_open() && !w.closed_by_user());
+            if !still_open {
+                if let Some(mut w) = local.win.take() {
+                    w.close();
+                }
+                self.state.open.store(false, Ordering::Release);
+                self.state.in_front.store(false, Ordering::Release);
+            } else {
+                self.state.in_front.store(true, Ordering::Release);
+            }
+        }
     }
 
     fn is_open(&self) -> bool {
@@ -134,7 +233,6 @@ impl VstHandle {
         match &self.inner {
             VstInner::Vst3(v) => &v.info.name,
             VstInner::Vst2(v) => &v.info().name,
-            VstInner::Vst2_32(v) => &v.info().name,
         }
     }
 
@@ -142,7 +240,6 @@ impl VstHandle {
         match &self.inner {
             VstInner::Vst3(v) => &v.info.vendor,
             VstInner::Vst2(v) => &v.info().vendor,
-            VstInner::Vst2_32(v) => &v.info().vendor,
         }
     }
 
@@ -150,15 +247,13 @@ impl VstHandle {
         match &self.inner {
             VstInner::Vst3(v) => &v.path,
             VstInner::Vst2(v) => v.path(),
-            VstInner::Vst2_32(v) => v.path(),
         }
     }
 
     pub fn kind_badge(&self) -> &'static str {
         match &self.inner {
             VstInner::Vst3(_) => "VST3",
-            VstInner::Vst2(_) => "VST2",
-            VstInner::Vst2_32(_) => "VST2 32",
+            VstInner::Vst2(v) => v.kind_badge(),
         }
     }
 
@@ -166,7 +261,6 @@ impl VstHandle {
         match &self.inner {
             VstInner::Vst3(v) => v.sample_rate,
             VstInner::Vst2(v) => v.sample_rate(),
-            VstInner::Vst2_32(v) => v.sample_rate(),
         }
     }
 
@@ -174,45 +268,58 @@ impl VstHandle {
         match &self.inner {
             VstInner::Vst3(v) => v.has_editor(),
             VstInner::Vst2(v) => v.has_editor(),
-            VstInner::Vst2_32(v) => v.info().has_editor,
         }
     }
 
     pub fn is_vst2_family(&self) -> bool {
-        matches!(self.inner, VstInner::Vst2(_) | VstInner::Vst2_32(_))
+        matches!(self.inner, VstInner::Vst2(_))
     }
 
     pub fn id(&self) -> usize {
         match &self.inner {
             VstInner::Vst3(v) => Arc::as_ptr(v) as usize,
-            VstInner::Vst2(v) => Arc::as_ptr(v) as usize,
-            VstInner::Vst2_32(v) => Arc::as_ptr(v) as usize,
+            VstInner::Vst2(v) => v.id(),
         }
     }
 
     pub fn service_control(&self) -> bool {
         match &self.inner {
             VstInner::Vst3(v) => v.service_control(),
-            _ => false,
+            VstInner::Vst2(v) => v.service_control(),
+        }
+    }
+
+    /// Pump the editor's platform events (Linux: run on the UI thread per
+    /// frame — the plug-in GUI lives there). No-op on Windows, where the
+    /// editor thread services itself.
+    pub fn service_editor(&self) {
+        if crate::os::vst::editor_needs_ui_service()
+            && let Some(host) = self.editor.as_ref()
+        {
+            host.service();
         }
     }
 
     /// Whether the plug-in editor (local thread-hosted or 32-bit remote) is open.
     pub fn editor_is_open(&self) -> bool {
-        match &self.inner {
-            VstInner::Vst2_32(v) => v.editor_open(),
-            _ => self.editor.as_ref().is_some_and(|h| h.is_open()),
+        if let VstInner::Vst2(v) = &self.inner
+            && v.is_remote_32()
+        {
+            return v.remote_editor_open();
         }
+        self.editor.as_ref().is_some_and(|h| h.is_open())
     }
 
     /// True when the editor is open and visible on screen (not minimized or
     /// covered at its centre). 32-bit bridge editors are always treated as
     /// visible so their toggle keeps closing them.
     pub fn editor_is_in_front(&self) -> bool {
-        match &self.inner {
-            VstInner::Vst2_32(v) => v.editor_open(),
-            _ => self.editor.as_ref().is_some_and(|h| h.in_front()),
+        if let VstInner::Vst2(v) = &self.inner
+            && v.is_remote_32()
+        {
+            return v.remote_editor_open();
         }
+        self.editor.as_ref().is_some_and(|h| h.in_front())
     }
 
     /// Open the plug-in editor asynchronously; if it is already open the
@@ -220,41 +327,41 @@ impl VstHandle {
     /// are created on the plug-in's own loader thread; errors are reported via
     /// [`Self::take_editor_error`]. 32-bit bridge editors open in the helper.
     pub fn open_editor(&self) -> Result<(), String> {
-        match &self.inner {
-            VstInner::Vst2_32(v) => v.open_editor(),
-            _ => {
-                let host = self
-                    .editor
-                    .as_ref()
-                    .ok_or_else(|| "plug-in editor host is unavailable".to_string())?;
-                host.send(EditorCmd::Open);
-                Ok(())
-            }
+        if let VstInner::Vst2(v) = &self.inner
+            && v.is_remote_32()
+        {
+            return v.open_remote_editor();
         }
+        let host = self
+            .editor
+            .as_ref()
+            .ok_or_else(|| "plug-in editor host is unavailable".to_string())?;
+        host.send(EditorCmd::Open);
+        Ok(())
     }
 
     pub fn raise_editor(&self) -> Result<(), String> {
-        match &self.inner {
-            VstInner::Vst2_32(_) => Ok(()),
-            _ => {
-                if let Some(host) = &self.editor {
-                    host.send(EditorCmd::Raise);
-                }
-                Ok(())
-            }
+        if let VstInner::Vst2(v) = &self.inner
+            && v.is_remote_32()
+        {
+            return Ok(());
         }
+        if let Some(host) = &self.editor {
+            host.send(EditorCmd::Raise);
+        }
+        Ok(())
     }
 
     pub fn close_editor(&self) -> Result<(), String> {
-        match &self.inner {
-            VstInner::Vst2_32(v) => v.close_editor(),
-            _ => {
-                if let Some(host) = &self.editor {
-                    host.send(EditorCmd::Close);
-                }
-                Ok(())
-            }
+        if let VstInner::Vst2(v) = &self.inner
+            && v.is_remote_32()
+        {
+            return v.close_remote_editor();
         }
+        if let Some(host) = &self.editor {
+            host.send(EditorCmd::Close);
+        }
+        Ok(())
     }
 
     pub fn take_editor_error(&self) -> Option<String> {
@@ -266,7 +373,6 @@ impl VstHandle {
         let key = match &self.inner {
             VstInner::Vst3(v) => vst3_state_key(&v.info, &v.path),
             VstInner::Vst2(v) => v.info().state_key(),
-            VstInner::Vst2_32(v) => v.info().state_key(),
         };
         remove_state_blob(&key)
     }
@@ -275,7 +381,6 @@ impl VstHandle {
         match &self.inner {
             VstInner::Vst3(v) => vst3_state_key(&v.info, &v.path),
             VstInner::Vst2(v) => v.info().state_key(),
-            VstInner::Vst2_32(v) => v.info().state_key(),
         }
     }
 
@@ -307,7 +412,6 @@ impl VstHandle {
         match &self.inner {
             VstInner::Vst3(v) => v.state_blob(),
             VstInner::Vst2(v) => v.save_state(),
-            VstInner::Vst2_32(v) => v.save_state(),
         }
     }
 
@@ -315,7 +419,6 @@ impl VstHandle {
         match &self.inner {
             VstInner::Vst3(v) => v.apply_state_blob(blob),
             VstInner::Vst2(v) => v.load_state(blob),
-            VstInner::Vst2_32(v) => v.load_state(blob),
         }
     }
 
@@ -351,34 +454,7 @@ impl VstHandle {
         }
         match &self.inner {
             VstInner::Vst3(v) => v.render(&mut scratch.v3_buffers, out, sample_rate, events),
-            VstInner::Vst2(v) => {
-                let ev: Vec<[u8; 3]> = events.to_vec();
-                v.process(&mut scratch.v2, out, frames, &ev)
-            }
-            VstInner::Vst2_32(v) => {
-                for e in events {
-                    v.push_midi(*e);
-                }
-                let mut filled = 0usize;
-                while filled < frames {
-                    if scratch.bridge_pos >= scratch.bridge_len {
-                        if v.read_block(&mut scratch.bridge_buf[..]) {
-                            scratch.bridge_len = V2_BLOCK_FRAMES;
-                            scratch.bridge_pos = 0;
-                        } else {
-                            break;
-                        }
-                    }
-                    let avail = scratch.bridge_len - scratch.bridge_pos;
-                    let n = avail.min(frames - filled);
-                    let src =
-                        &scratch.bridge_buf[scratch.bridge_pos * 2..(scratch.bridge_pos + n) * 2];
-                    out[filled * 2..(filled + n) * 2].copy_from_slice(src);
-                    scratch.bridge_pos += n;
-                    filled += n;
-                }
-                Ok(())
-            }
+            VstInner::Vst2(v) => v.render(&mut scratch.v2, out, frames, events),
         }
     }
 }
@@ -386,7 +462,7 @@ impl VstHandle {
 /// Local editor window for in-process plug-ins (VST3 / VST2 64-bit).
 pub enum VstEditorWindow {
     Vst3(PluginWindow),
-    Vst2(Vst2EditorWindow),
+    Vst2(Vst2EditorHandle),
 }
 
 impl VstEditorWindow {
@@ -431,63 +507,16 @@ pub(super) fn saved_editor_size(path: &Path) -> Option<(f32, f32)> {
         .map(|s| (s[0], s[1]))
 }
 
-#[cfg(windows)]
 fn editor_logical_size(hwnd: isize) -> Option<(f32, f32)> {
-    use winapi::shared::windef::{HWND, RECT};
-    use winapi::um::winuser::{GetDpiForWindow, GetWindowRect};
-    let h = hwnd as HWND;
-    unsafe {
-        let mut rect: RECT = std::mem::zeroed();
-        if GetWindowRect(h, &mut rect) == 0 {
-            return None;
-        }
-        let w = (rect.right - rect.left) as f32;
-        let hgt = (rect.bottom - rect.top) as f32;
-        if w < 120.0 || hgt < 80.0 {
-            return None;
-        }
-        let dpi = GetDpiForWindow(h);
-        let scale = if dpi >= 48 { dpi as f32 / 96.0 } else { 1.0 };
-        Some((w / scale, hgt / scale))
-    }
+    crate::os::vst::editor_logical_size(hwnd)
 }
 
-#[cfg(not(windows))]
-fn editor_logical_size(_hwnd: isize) -> Option<(f32, f32)> {
-    None
-}
-
-#[cfg(windows)]
 fn apply_editor_size(hwnd: isize, path: &Path) {
-    use winapi::shared::windef::HWND;
-    use winapi::um::winuser::{
-        GetDpiForWindow, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
-    };
-    let Some((lw, lh)) = saved_editor_size(path) else {
-        return;
-    };
-    let h = hwnd as HWND;
-    unsafe {
-        let dpi = GetDpiForWindow(h);
-        let scale = if dpi >= 48 { dpi as f32 / 96.0 } else { 1.0 };
-        let pw = (lw * scale).round().max(120.0) as i32;
-        let ph = (lh * scale).round().max(80.0) as i32;
-        SetWindowPos(
-            h,
-            std::ptr::null_mut(),
-            0,
-            0,
-            pw,
-            ph,
-            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-        );
+    if let Some((lw, lh)) = saved_editor_size(path) {
+        crate::os::vst::apply_editor_size(hwnd, lw, lh);
     }
 }
 
-#[cfg(not(windows))]
-fn apply_editor_size(_hwnd: isize, _path: &Path) {}
-
-#[cfg(windows)]
 fn save_editor_size(hwnd: isize, path: &Path, name: &str) {
     let Some((w, h)) = editor_logical_size(hwnd) else {
         return;
@@ -503,29 +532,14 @@ fn save_editor_size(hwnd: isize, path: &Path, name: &str) {
     ));
 }
 
-#[cfg(not(windows))]
-fn save_editor_size(_hwnd: isize, _path: &Path, _name: &str) {}
-
-#[cfg(windows)]
 fn pump_thread_messages() {
-    use winapi::um::winuser::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
-    let mut msg: MSG = unsafe { std::mem::zeroed() };
-    unsafe {
-        while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
+    crate::os::vst::pump_thread_messages();
 }
-
-#[cfg(not(windows))]
-fn pump_thread_messages() {}
 
 fn open_inner_editor(inner: &VstInner) -> Result<VstEditorWindow, String> {
     match inner {
         VstInner::Vst3(v) => v.open_plugin_window().map(VstEditorWindow::Vst3),
-        VstInner::Vst2(v) => v.open_editor().map(VstEditorWindow::Vst2),
-        VstInner::Vst2_32(_) => Err("32-bit plug-in editor is remote".to_string()),
+        VstInner::Vst2(v) => v.open_editor_window().map(VstEditorWindow::Vst2),
     }
 }
 
@@ -533,7 +547,6 @@ fn inner_name(inner: &VstInner) -> &str {
     match inner {
         VstInner::Vst3(v) => &v.info.name,
         VstInner::Vst2(v) => &v.info().name,
-        VstInner::Vst2_32(v) => &v.info().name,
     }
 }
 
@@ -541,109 +554,24 @@ fn inner_path(inner: &VstInner) -> &Path {
     match inner {
         VstInner::Vst3(v) => &v.path,
         VstInner::Vst2(v) => v.path(),
-        VstInner::Vst2_32(v) => v.path(),
     }
 }
 
-#[cfg(windows)]
 fn editor_hwnd_of(inner: &VstInner, win: &VstEditorWindow) -> Option<isize> {
-    use winapi::um::winuser::FindWindowW;
     match win {
         VstEditorWindow::Vst2(w) => Some(w.hwnd()),
         VstEditorWindow::Vst3(_) => {
-            let class: Vec<u16> = "VST3PluginWindow\0".encode_utf16().collect();
-            let title: Vec<u16> = format!("{} - VST3\0", inner_name(inner))
-                .encode_utf16()
-                .collect();
-            let hwnd = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
-            if hwnd.is_null() {
-                None
-            } else {
-                Some(hwnd as isize)
-            }
+            crate::os::vst::find_vst3_window(&format!("{} - VST3", inner_name(inner)))
         }
     }
 }
 
-#[cfg(not(windows))]
-fn editor_hwnd_of(_inner: &VstInner, _win: &VstEditorWindow) -> Option<isize> {
-    None
-}
-
-#[cfg(windows)]
 fn raise_editor_hwnd(hwnd: isize) {
-    use winapi::shared::windef::HWND;
-    use winapi::um::winuser::{
-        BringWindowToTop, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow, SW_RESTORE, SW_SHOW,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow,
-    };
-    let h = hwnd as HWND;
-    unsafe {
-        if IsWindow(h) == 0 {
-            return;
-        }
-        if IsIconic(h) != 0 {
-            ShowWindow(h, SW_RESTORE);
-        } else {
-            ShowWindow(h, SW_SHOW);
-        }
-        SetWindowPos(
-            h,
-            HWND_TOPMOST,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
-        SetWindowPos(
-            h,
-            HWND_NOTOPMOST,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
-        SetForegroundWindow(h);
-        BringWindowToTop(h);
-    }
+    crate::os::vst::raise_window(hwnd);
 }
 
-#[cfg(not(windows))]
-fn raise_editor_hwnd(_hwnd: isize) {}
-
-#[cfg(windows)]
 fn editor_hwnd_in_front(hwnd: isize) -> bool {
-    use winapi::shared::windef::{HWND, POINT, RECT};
-    use winapi::um::winuser::{
-        GA_ROOT, GetAncestor, GetWindowRect, IsIconic, IsWindowVisible, WindowFromPoint,
-    };
-    let h = hwnd as HWND;
-    unsafe {
-        if IsWindowVisible(h) == 0 || IsIconic(h) != 0 {
-            return false;
-        }
-        let mut rect: RECT = std::mem::zeroed();
-        if GetWindowRect(h, &mut rect) == 0 || rect.right <= rect.left || rect.bottom <= rect.top {
-            return false;
-        }
-        let pt = POINT {
-            x: (rect.left + rect.right) / 2,
-            y: (rect.top + rect.bottom) / 2,
-        };
-        let top = WindowFromPoint(pt);
-        if top.is_null() {
-            return false;
-        }
-        let root = GetAncestor(top, GA_ROOT);
-        root == h || top == h
-    }
-}
-
-#[cfg(not(windows))]
-fn editor_hwnd_in_front(_hwnd: isize) -> bool {
-    true
+    crate::os::vst::window_in_front(hwnd)
 }
 
 fn try_open_editor_host(
@@ -675,7 +603,6 @@ fn apply_state_inner(inner: &VstInner, blob: &[u8]) -> Result<(), String> {
     match inner {
         VstInner::Vst3(v) => v.apply_state_blob(blob),
         VstInner::Vst2(v) => v.load_state(blob),
-        VstInner::Vst2_32(v) => v.load_state(blob),
     }
 }
 
@@ -807,18 +734,107 @@ pub struct VstPreload {
     pub rx: std::sync::mpsc::Receiver<Result<Arc<VstHandle>, String>>,
 }
 
-/// Spawn the plug-in loader on a worker thread and return the pending result.
-/// On success that same thread stays alive as the plug-in's editor host.
+/// Build a handle whose editor state lives on the UI thread (platforms where
+/// `editor_runs_on_ui_thread()` is true).
+fn make_ui_thread_handle(inner: VstInner) -> Arc<VstHandle> {
+    let state = Arc::new(EditorHostState::default());
+    let (etx, _erx) = std::sync::mpsc::channel();
+    let host = Some(EditorHost {
+        tx: Mutex::new(etx),
+        state,
+        local: Some(Mutex::new(LocalEditor {
+            inner: Some(inner.clone()),
+            win: None,
+        })),
+    });
+    Arc::new(VstHandle {
+        inner,
+        editor: host,
+    })
+}
+
 pub fn spawn_preload(
     path: PathBuf,
     sample_rate: u32,
     restore_state: bool,
     state_override: Option<Vec<u8>>,
+    async_load: bool,
 ) -> VstPreload {
     let started = std::time::Instant::now();
     let load_path = path.clone();
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    // `async_load` (Settings toggle) only matters on platforms where the
+    // editor lives on the UI thread (Linux); elsewhere loading is always done
+    // on the loader/editor thread.
+    let ui_thread_editor = crate::os::vst::editor_runs_on_ui_thread();
+    if !ui_thread_editor {
+        std::thread::spawn(move || {
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                load_inner(
+                    &load_path,
+                    sample_rate,
+                    restore_state,
+                    state_override.as_deref(),
+                )
+            }));
+            match res {
+                Ok(Ok(inner)) => {
+                    let has_local_editor = !matches!(&inner, VstInner::Vst2(v) if v.is_remote_32());
+                    let (host, editor_rx) = if has_local_editor {
+                        let (etx, erx) = std::sync::mpsc::channel();
+                        let state = Arc::new(EditorHostState::default());
+                        (
+                            Some(EditorHost {
+                                tx: Mutex::new(etx),
+                                state: state.clone(),
+                                local: None,
+                            }),
+                            Some((erx, state)),
+                        )
+                    } else {
+                        (None, None)
+                    };
+                    let handle = Arc::new(VstHandle {
+                        inner: inner.clone(),
+                        editor: host,
+                    });
+                    if tx.send(Ok(handle)).is_err() {
+                        return;
+                    }
+                    if let Some((erx, state)) = editor_rx {
+                        run_editor_host(inner, erx, state);
+                    }
+                }
+                Ok(Err(e)) => {
+                    let _ = tx.send(Err(e));
+                }
+                Err(_) => {
+                    let _ = tx.send(Err("plug-in loader panicked".to_string()));
+                }
+            }
+        });
+    } else if async_load {
+        // Load on a worker thread (fast startup); the editor host itself
+        // stays on the UI thread (LocalEditor is only touched from
+        // EditorHost::send/service, which run on the UI thread).
+        std::thread::spawn(move || {
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                load_inner(
+                    &load_path,
+                    sample_rate,
+                    restore_state,
+                    state_override.as_deref(),
+                )
+            }));
+            let handle = match res {
+                Ok(Ok(inner)) => Ok(make_ui_thread_handle(inner)),
+                Ok(Err(e)) => Err(e),
+                Err(_) => Err("plug-in loader panicked".to_string()),
+            };
+            let _ = tx.send(handle);
+        });
+    } else {
+        // Synchronous load on the calling (UI) thread.
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             load_inner(
                 &load_path,
@@ -827,41 +843,14 @@ pub fn spawn_preload(
                 state_override.as_deref(),
             )
         }));
-        match res {
-            Ok(Ok(inner)) => {
-                let has_local_editor = !matches!(inner, VstInner::Vst2_32(_));
-                let (host, editor_rx) = if has_local_editor {
-                    let (etx, erx) = std::sync::mpsc::channel();
-                    let state = Arc::new(EditorHostState::default());
-                    (
-                        Some(EditorHost {
-                            tx: Mutex::new(etx),
-                            state: state.clone(),
-                        }),
-                        Some((erx, state)),
-                    )
-                } else {
-                    (None, None)
-                };
-                let handle = Arc::new(VstHandle {
-                    inner: inner.clone(),
-                    editor: host,
-                });
-                if tx.send(Ok(handle)).is_err() {
-                    return;
-                }
-                if let Some((erx, state)) = editor_rx {
-                    run_editor_host(inner, erx, state);
-                }
-            }
-            Ok(Err(e)) => {
-                let _ = tx.send(Err(e));
-            }
-            Err(_) => {
-                let _ = tx.send(Err("plug-in loader panicked".to_string()));
-            }
-        }
-    });
+        let handle = match res {
+            Ok(Ok(inner)) => Ok(make_ui_thread_handle(inner)),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err("plug-in loader panicked".to_string()),
+        };
+        let _ = tx.send(handle);
+    }
+
     VstPreload { path, started, rx }
 }
 
@@ -880,6 +869,48 @@ pub fn load_offline(path: &Path, sample_rate: u32) -> Result<Arc<VstHandle>, Str
     }
 }
 
+/// Apply the saved (or override) state to a freshly loaded VST2 plug-in.
+fn restore_vst2_state(
+    inst: &Vst2Plugin,
+    path: &Path,
+    restore_state: bool,
+    state_override: Option<&[u8]>,
+    tag: &str,
+) -> Result<(), String> {
+    let name = &inst.info().name;
+    if let Some(blob) = state_override {
+        match inst.load_state(blob) {
+            Ok(()) => crate::log::log(format!(
+                "{tag}: restored override state for {name} ({} bytes)",
+                blob.len()
+            )),
+            Err(e) => crate::log::log(format!(
+                "{tag}: failed to apply override state for {name}: {e}"
+            )),
+        }
+    } else if restore_state {
+        let key = inst.info().state_key();
+        match load_state_blob(&key, path) {
+            Ok(Some(blob)) => match inst.load_state(&blob) {
+                Ok(()) => crate::log::log(format!(
+                    "{tag}: restored state for {name} ({} bytes)",
+                    blob.len()
+                )),
+                Err(e) => {
+                    crate::log::log(format!("{tag}: failed to restore state for {name}: {e}"))
+                }
+            },
+            Ok(None) => {}
+            Err(e) => crate::log::log(format!("{tag}: state restore skipped: {e}")),
+        }
+    } else {
+        crate::log::log(format!(
+            "{tag}: fresh load for {name} (saved state not restored)"
+        ));
+    }
+    Ok(())
+}
+
 fn load_inner(
     path: &Path,
     sample_rate: u32,
@@ -894,90 +925,15 @@ fn load_inner(
             Ok(VstInner::Vst3(inst))
         }
         VstFormat::Vst2_64 => {
-            let inst = Vst2Instance::load(path, sr, CHUNK_FRAMES)?;
-            if let Some(blob) = state_override {
-                match inst.load_state(blob) {
-                    Ok(()) => crate::log::log(format!(
-                        "vst2: restored override state for {} ({} bytes)",
-                        inst.info().name,
-                        blob.len()
-                    )),
-                    Err(e) => crate::log::log(format!(
-                        "vst2: failed to apply override state for {}: {e}",
-                        inst.info().name
-                    )),
-                }
-            } else if restore_state {
-                let key = inst.info().state_key();
-                match load_state_blob(&key, path) {
-                    Ok(Some(blob)) => match inst.load_state(&blob) {
-                        Ok(()) => crate::log::log(format!(
-                            "vst2: restored state for {} ({} bytes)",
-                            inst.info().name,
-                            blob.len()
-                        )),
-                        Err(e) => crate::log::log(format!(
-                            "vst2: failed to restore state for {}: {e}",
-                            inst.info().name
-                        )),
-                    },
-                    Ok(None) => {}
-                    Err(e) => crate::log::log(format!("vst2: state restore skipped: {e}")),
-                }
-            } else {
-                crate::log::log(format!(
-                    "vst2: fresh load for {} (saved state not restored)",
-                    inst.info().name
-                ));
-            }
+            let inst = Vst2Plugin::load_64(path, sr, CHUNK_FRAMES)?;
+            restore_vst2_state(&inst, path, restore_state, state_override, "vst2")?;
             Ok(VstInner::Vst2(inst))
         }
         VstFormat::Vst2_32 => {
-            let worker = bridge_worker_path();
-            if !worker.exists() {
-                return Err(format!(
-                    "32-bit VST2 plug-ins are unavailable: {} not found next to kwpiano.exe",
-                    worker.display()
-                ));
-            }
-            let br = Vst2Bridge::load(&worker, path, sr)?;
-            if let Some(blob) = state_override {
-                match br.load_state(blob) {
-                    Ok(()) => crate::log::log(format!(
-                        "vst2(32): restored override state for {} ({} bytes)",
-                        br.info().name,
-                        blob.len()
-                    )),
-                    Err(e) => crate::log::log(format!(
-                        "vst2(32): failed to apply override state for {}: {e}",
-                        br.info().name
-                    )),
-                }
-            } else if restore_state {
-                let key = br.info().state_key();
-                match load_state_blob(&key, path) {
-                    Ok(Some(blob)) => match br.load_state(&blob) {
-                        Ok(()) => crate::log::log(format!(
-                            "vst2(32): restored state for {} ({} bytes)",
-                            br.info().name,
-                            blob.len()
-                        )),
-                        Err(e) => crate::log::log(format!(
-                            "vst2(32): failed to restore state for {}: {e}",
-                            br.info().name
-                        )),
-                    },
-                    Ok(None) => {}
-                    Err(e) => crate::log::log(format!("vst2(32): state restore skipped: {e}")),
-                }
-            } else {
-                crate::log::log(format!(
-                    "vst2(32): fresh load for {} (saved state not restored)",
-                    br.info().name
-                ));
-            }
-            br.start()?;
-            Ok(VstInner::Vst2_32(br))
+            let inst = Vst2Plugin::load_32(path, sr)?;
+            restore_vst2_state(&inst, path, restore_state, state_override, "vst2(32)")?;
+            inst.start()?;
+            Ok(VstInner::Vst2(inst))
         }
     }
 }
@@ -1086,8 +1042,7 @@ impl VstShared {
         }
         if scratch.owner != handle.id() {
             scratch.owner = handle.id();
-            scratch.bridge_pos = 0;
-            scratch.bridge_len = 0;
+            scratch.v2.reset();
         }
         let mut events = [[0u8; 3]; 128];
         let mut n = 0usize;

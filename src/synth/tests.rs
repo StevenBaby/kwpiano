@@ -714,3 +714,57 @@ fn synth_shared_tuning_drives_note_frequency() {
     shared.set_tuning(440.0, Temperament::Just);
     assert!((shared.note_freq(72) - 528.0).abs() < 1e-3);
 }
+
+/// Compare the two built-in engines' render cost for the same chord.
+/// Run with `cargo test nocturne_vs_prelude_render_cost -- --nocapture --ignored`.
+#[test]
+#[ignore]
+fn nocturne_vs_prelude_render_cost() {
+    fn bench(engine: BuiltinEngine) {
+        let shared = SynthShared::new();
+        shared.set_builtin_engine(engine);
+        let mut s = Synth::new(SR, shared.clone(), Preset::Grand);
+        if engine == BuiltinEngine::Nocturne {
+            shared.set_nocturne_model(crate::engine::nocturne::presets::concert_grand_model());
+        }
+        // First block builds the Nocturne host (background thread); wait for it.
+        let _ = render(&mut s, 0.1);
+        let t_wait = std::time::Instant::now();
+        while s.nocturne_host.is_none() && t_wait.elapsed().as_secs_f32() < 20.0 {
+            let _ = render(&mut s, 0.05);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        for n in [48u8, 55, 60, 64, 67, 71, 76, 79] {
+            shared.send(SynthMsg::NoteOn { note: n, vel: 100 });
+        }
+        let _ = render(&mut s, 0.05);
+        // steady-state: 2.0 s of audio in CHUNK_FRAMES blocks, per-block timing
+        let blocks = (SR as f32 * 2.0 / CHUNK_FRAMES as f32) as usize;
+        let mut buf = vec![0f32; CHUNK_FRAMES * 2];
+        let t0 = std::time::Instant::now();
+        let mut worst = 0f32;
+        let mut slow = 0usize;
+        for _ in 0..blocks {
+            let bt = std::time::Instant::now();
+            s.render(&mut buf);
+            let ms = bt.elapsed().as_secs_f32() * 1000.0;
+            worst = worst.max(ms);
+            if ms > 5.0 {
+                slow += 1;
+            }
+        }
+        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+        println!(
+            "{:?}: 2.0 s audio in {:.0} ms ({:.0}x realtime) · block worst {:.1} ms · >5ms blocks {} / {}",
+            engine,
+            ms,
+            2000.0 / ms,
+            worst,
+            slow,
+            blocks
+        );
+    }
+    let _guard = HEAVY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    bench(BuiltinEngine::Prelude);
+    bench(BuiltinEngine::Nocturne);
+}

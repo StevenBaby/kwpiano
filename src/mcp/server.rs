@@ -320,12 +320,7 @@ pub(super) fn restart_self() -> Result<u32, String> {
     }
     // Never create a console window for the restarted process, even when this
     // build or the parent terminal is console-attached.
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    crate::os::process::hide_console(&mut cmd);
     let child = cmd
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

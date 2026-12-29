@@ -4,7 +4,6 @@
 //! activates the existing main window (including restoring it from the tray)
 //! and exits the new process.
 
-#[cfg(windows)]
 mod imp {
     use std::sync::atomic::AtomicIsize;
     use winapi::shared::windef::HWND;
@@ -155,12 +154,6 @@ mod imp {
     }
 }
 
-#[cfg(windows)]
 pub fn enforce_single_instance() -> bool {
     imp::enforce_single_instance()
-}
-
-#[cfg(not(windows))]
-pub fn enforce_single_instance() -> bool {
-    true
 }

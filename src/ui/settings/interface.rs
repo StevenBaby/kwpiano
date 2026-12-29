@@ -3,7 +3,7 @@ use super::super::*;
 /// Last completed background adapter list (for MCP settings_get, read-only).
 static GPU_ADAPTERS_CACHE: std::sync::Mutex<Option<Vec<(String, bool)>>> =
     std::sync::Mutex::new(None);
-/// True while the DX12 adapter enumeration worker is running.
+/// True while the GPU adapter enumeration worker is running.
 static GPU_PROBE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// CPU-side adapter list gathered off the UI thread (empty until ready).
@@ -21,7 +21,7 @@ pub(crate) fn gpu_probe_active() -> bool {
 }
 
 impl kwp {
-    /// Poll/trigger the background DX12 adapter enumeration. Never blocks the
+    /// Poll/trigger the background GPU adapter enumeration. Never blocks the
     /// UI thread: the worker is started once (ideally right after the first
     /// frame) and polled with `try_recv`. Returns true while a probe is in flight.
     pub(crate) fn poll_gpu_cache(&mut self, ctx: &egui::Context) -> bool {
@@ -51,7 +51,7 @@ impl kwp {
             let (tx, rx) = std::sync::mpsc::channel();
             let ctx = ctx.clone();
             GPU_PROBE_ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
-            crate::log::log("gpu: background DX12 adapter detection started");
+            crate::log::log("gpu: background adapter detection started");
             let spawn = std::thread::Builder::new()
                 .name("kwpiano-gpu-probe".to_string())
                 .spawn(move || {
@@ -62,7 +62,7 @@ impl kwp {
                             Vec::new()
                         });
                     crate::log::log(format!(
-                        "gpu: background DX12 adapter detection finished in {:.1} ms ({} adapter(s))",
+                        "gpu: background adapter detection finished in {:.1} ms ({} adapter(s))",
                         t.elapsed().as_secs_f64() * 1000.0,
                         list.len()
                     ));
@@ -82,6 +82,7 @@ impl kwp {
     }
 
     pub(super) fn settings_tab_interface(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
+        let s = crate::os::ui::dialog_scale(self.ui_scale);
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-interface")
             .auto_shrink([false, false])
@@ -135,7 +136,11 @@ impl kwp {
                                     discrete_names.join(", ")
                                 )
                             };
-                            let wgpu_label = self.lang.pick("兼容模式 (DX12)", "Compatible (DX12)").to_string();
+                            let bw = crate::os::wgpu::wgpu_backend_name();
+                            let wgpu_label = format!(
+                                "{} ({bw})",
+                                self.lang.pick("兼容模式", "Compatible")
+                            );
                             let cur_label = match &self.render_gpu {
                                 RenderGpu::Auto => auto_label.clone(),
                                 RenderGpu::Adapter(name) => name.clone(),
@@ -146,7 +151,7 @@ impl kwp {
                             for (name, _) in &gpu_list {
                                 gpu_options.push(RenderGpu::Adapter(name.clone()));
                             }
-                            // Generic wgpu/DX12 fallback: let wgpu pick a
+                            // Generic wgpu fallback: let wgpu pick a
                             // high-performance adapter when no exact GPU is chosen.
                             gpu_options.push(RenderGpu::Wgpu);
                             if !gpu_options.iter().any(|g| g == &self.render_gpu) {
@@ -170,21 +175,25 @@ impl kwp {
                                                 "Let the system pick the OpenGL GPU (fastest startup)",
                                             )
                                             .to_string(),
-                                            RenderGpu::Adapter(_) => self.lang.pick(
-                                                "使用 DX12/wgpu 在这块显卡上渲染（重启生效）",
-                                                "Render with DX12/wgpu on this specific GPU (restart to apply)",
-                                            )
-                                            .to_string(),
+                                            RenderGpu::Adapter(_) => self
+                                                .lang
+                                                .pick(
+                                                    "使用 {bw}/wgpu 在这块显卡上渲染（重启生效）",
+                                                    "Render with {bw}/wgpu on this specific GPU (restart to apply)",
+                                                )
+                                                .replace("{bw}", bw),
                                             RenderGpu::Discrete => self.lang.pick(
                                                 "强制使用独立显卡，修复 Intel 核显 OpenGL 闪烁（启动较慢）",
                                                 "Force the discrete GPU to fix Intel iGPU OpenGL flicker (slower startup)",
                                             )
                                             .to_string(),
-                                            RenderGpu::Wgpu => self.lang.pick(
-                                                "兼容模式：使用 DX12/wgpu，由 wgpu 自动选择高性能显卡（启动较慢）",
-                                                "Compatible mode: DX12/wgpu with automatic high-performance adapter selection (slower startup)",
-                                            )
-                                            .to_string(),
+                                            RenderGpu::Wgpu => self
+                                                .lang
+                                                .pick(
+                                                    "兼容模式：使用 {bw}/wgpu，由 wgpu 自动选择高性能显卡（启动较慢）",
+                                                    "Compatible mode: {bw}/wgpu with automatic high-performance adapter selection (slower startup)",
+                                                )
+                                                .replace("{bw}", bw),
                                         };
                                         let text = if is_active {
                                             egui::RichText::new(label)
@@ -376,7 +385,7 @@ impl kwp {
                             }
                             if ui.button(self.lang.pick("打开映射文件夹", "Open keymap folder")).clicked() {
                                 if let Some(dir) = keymap::ensure_user_keymap_dir() {
-                                    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                                    crate::os::shell::open_dir(&dir);
                                 }
                             }
                         });
@@ -668,6 +677,7 @@ impl kwp {
                                 1,
                                 1.0,
                                 self.pal,
+                                s,
                             );
                             if changed {
                                 let secs = self.active_note_decay.clamp(0.2, 10.0);
@@ -692,6 +702,7 @@ impl kwp {
                                 1,
                                 1.0,
                                 self.pal,
+                                s,
                             );
                             if changed {
                                 let secs = self.active_chord_decay.clamp(0.2, 10.0);

@@ -2,6 +2,7 @@ use super::super::*;
 
 impl kwp {
     pub(super) fn settings_tab_file(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
+        let s = crate::os::ui::dialog_scale(self.ui_scale);
         let dim = self.pal.dim;
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-file")
@@ -71,7 +72,7 @@ impl kwp {
                         "两个按钮默认隐藏；隐藏时仍可通过右键菜单「文件」中的保存 / 另存为，或双击进度条上方的 FPM 信息编辑后保存。",
                         "Both buttons are hidden by default; when hidden, use Save / Save As in the right-click File menu, or double-click the FPM info above the progress bar to edit and save.",
                     ))
-                    .size(10.5)
+                    .size(10.5 * s)
                     .color(dim),
                 );
             });

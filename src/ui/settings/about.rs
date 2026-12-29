@@ -98,24 +98,27 @@ impl kwp {
                     );
                 });
                 ui.add_space(3.0);
-                dashes(
-                    ui,
-                    lang.pick("界面", "UI"),
-                    "Rust · egui / eframe · glow (OpenGL) / wgpu (DX12)",
+                let ui_stack = format!(
+                    "Rust · egui / eframe · glow (OpenGL) / wgpu ({})",
+                    crate::os::wgpu::wgpu_backend_name()
                 );
-                dashes(
-                    ui,
-                    lang.pick("音频", "Audio"),
-                    "cpal · WASAPI (shared / exclusive) · ASIO",
-                );
-                dashes(ui, "MIDI", "midir · WinMM");
+                dashes(ui, lang.pick("界面", "UI"), &ui_stack);
+                dashes(ui, lang.pick("音频", "Audio"), crate::os::about::audio_stack());
+                dashes(ui, "MIDI", crate::os::about::midi_stack());
                 dashes(
                     ui,
                     lang.pick("音色", "Sound"),
-                    lang.pick(
-                        "11 种内置物理建模音色 · Microsoft GS Wavetable Synth · VST 乐器",
-                        "11 built-in physical-modeling presets · Microsoft GS Wavetable Synth · VST instruments",
-                    ),
+                    if crate::os::about::has_gs_wavetable() {
+                        lang.pick(
+                            "11 种内置物理建模音色 · Microsoft GS Wavetable Synth · VST 乐器",
+                            "11 built-in physical-modeling presets · Microsoft GS Wavetable Synth · VST instruments",
+                        )
+                    } else {
+                        lang.pick(
+                            "11 种内置物理建模音色 · VST 乐器",
+                            "11 built-in physical-modeling presets · VST instruments",
+                        )
+                    },
                 );
                 dashes(
                     ui,

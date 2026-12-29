@@ -92,24 +92,11 @@ impl LangPref {
     }
 }
 
-/// Windows UI language: Chinese → Zh, anything else (or unsupported) → En.
+/// System UI language: Chinese → Zh, anything else (or unsupported) → En.
 pub(super) fn detect_system_lang() -> UiLang {
-    #[cfg(windows)]
-    {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetUserDefaultUILanguage() -> u16;
-        }
-        let id = unsafe { GetUserDefaultUILanguage() };
-        // Primary language id 0x04 = Chinese (zh-CN / zh-TW / zh-HK …).
-        if id & 0x03FF == 0x04 {
-            UiLang::Zh
-        } else {
-            UiLang::En
-        }
-    }
-    #[cfg(not(windows))]
-    {
+    if crate::os::lang::system_ui_is_chinese() {
+        UiLang::Zh
+    } else {
         UiLang::En
     }
 }

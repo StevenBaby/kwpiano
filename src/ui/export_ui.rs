@@ -38,9 +38,11 @@ fn encoder_label(e: ExportEncoder, lang: UiLang) -> &'static str {
 fn export_render_gpu_label(g: &ExportRenderGpu, lang: UiLang) -> String {
     match g {
         ExportRenderGpu::MainWindow => lang.pick("跟随主窗口", "Same as window").to_string(),
-        ExportRenderGpu::Dx12Auto => lang
-            .pick("兼容模式 (DX12)", "Compatible (DX12)")
-            .to_string(),
+        ExportRenderGpu::Dx12Auto => format!(
+            "{} ({})",
+            lang.pick("兼容模式", "Compatible"),
+            crate::os::wgpu::wgpu_backend_name()
+        ),
         ExportRenderGpu::Adapter(name) => name.clone(),
     }
 }
@@ -50,7 +52,7 @@ fn normalize_export_path(path: &str, format: ExportFormat) -> String {
     p.with_extension(format.key()).to_string_lossy().to_string()
 }
 
-fn open_in_explorer(path: &Path) {
+fn open_in_file_manager(path: &Path) {
     let dir = if path.is_dir() {
         path.to_path_buf()
     } else {
@@ -63,7 +65,7 @@ fn open_in_explorer(path: &Path) {
     } else {
         dir
     };
-    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+    crate::os::shell::open_dir(&dir);
 }
 
 impl kwp {
@@ -1125,7 +1127,7 @@ impl kwp {
             return;
         }
         if let Some(path) = open_folder_requested {
-            open_in_explorer(&path);
+            open_in_file_manager(&path);
         }
         if start_requested {
             self.start_export_from_dialog();

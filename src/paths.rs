@@ -26,10 +26,7 @@ pub fn program_dir() -> PathBuf {
 }
 
 fn appdata_root() -> Option<PathBuf> {
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))?;
-    Some(base.join("kwpiano"))
+    crate::os::paths::app_data_dir().map(|base| base.join("kwpiano"))
 }
 
 fn probe_writable(dir: &Path) -> bool {
@@ -124,6 +121,12 @@ pub fn log_dir() -> PathBuf {
 /// Default song folder next to the executable (`<program dir>/song`).
 pub fn song_dir() -> PathBuf {
     program_dir().join("song")
+}
+
+/// Per-user cache directory for `app` (`%LOCALAPPDATA%\<app>` on Windows,
+/// `$XDG_CACHE_HOME/<app>` or `$HOME/.cache/<app>` elsewhere).
+pub fn user_cache_dir(app: &str) -> Option<PathBuf> {
+    crate::os::paths::cache_dir().map(|d| d.join(app))
 }
 
 /// Cached plug-in kind/vendor metadata (invalidated when path metadata changes).

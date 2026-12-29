@@ -20,6 +20,7 @@ impl kwp {
     }
 
     pub(super) fn settings_tab_channels(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
+        let s = crate::os::ui::dialog_scale(self.ui_scale);
         let dim = self.pal.dim;
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-channels")
@@ -123,7 +124,7 @@ impl kwp {
                                 egui::Label::new(
                                     egui::RichText::new(format!("{:>3}", self.kbd.velocity(h)))
                                         .monospace()
-                                        .size(10.5)
+                                        .size(10.5 * s)
                                         .color(dim),
                                 ),
                             );

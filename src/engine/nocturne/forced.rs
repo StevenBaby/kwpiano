@@ -228,15 +228,7 @@ pub fn corrections(
 }
 
 fn cache_dir() -> Option<std::path::PathBuf> {
-    let var = |name: &str| {
-        std::env::var_os(name)
-            .filter(|v| !v.is_empty())
-            .map(std::path::PathBuf::from)
-    };
-    var("XDG_CACHE_HOME")
-        .or_else(|| var("HOME").map(|h| h.join(".cache")))
-        .or_else(|| var("LOCALAPPDATA"))
-        .map(|d| d.join("nocturne").join("forced"))
+    crate::paths::user_cache_dir("nocturne").map(|d| d.join("forced"))
 }
 
 fn write(path: &std::path::Path, key: u64, c: &[Vec<Vec<C64>>]) -> std::io::Result<()> {

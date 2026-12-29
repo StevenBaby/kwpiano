@@ -114,6 +114,7 @@ fn log_tab_key(t: LogTab) -> &'static str {
         LogTab::MidiOut => "midi_out",
         #[cfg(feature = "mcp")]
         LogTab::Mcp => "mcp",
+        LogTab::Plugin => "plugin",
     }
 }
 
@@ -1169,6 +1170,7 @@ impl kwp {
                 "midi_out" | "midiout" | "out" => self.log_tab = LogTab::MidiOut,
                 #[cfg(feature = "mcp")]
                 "mcp" => self.log_tab = LogTab::Mcp,
+                "plugin" => self.log_tab = LogTab::Plugin,
                 other => crate::log::log(format!("terminal: unknown tab: {other}")),
             }
         }
@@ -1177,6 +1179,7 @@ impl kwp {
                 "output" | "log" => crate::log::clear(),
                 "midi_in" | "in" => crate::midi::clear_midi_in_log(),
                 "midi_out" | "out" => crate::midi::clear_midi_out_log(),
+                "plugin" => crate::log::clear_plugin(),
                 "all" => {
                     crate::log::clear();
                     crate::midi::clear_midi_in_log();

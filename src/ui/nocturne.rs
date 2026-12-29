@@ -5,7 +5,13 @@ impl kwp {
     /// Open the Nocturne window, or bring it to the front.
     pub(super) fn open_nocturne_window(&mut self, ctx: &egui::Context) {
         if self.show_nocturne {
-            raise_viewport(ctx, "Nocturne");
+            raise_existing_window(
+                &mut self.show_nocturne,
+                &mut self.reopen_window,
+                ctx,
+                "Nocturne",
+                "nocturne",
+            );
         } else {
             self.show_nocturne = true;
             self.center_nocturne = true;
@@ -194,24 +200,34 @@ impl kwp {
     /// Nocturne runs on the full physical-modelling backend, with
     /// the Concert / Studio / Warm / Custom preset set and all model controls.
     pub(super) fn nocturne_window(&mut self, ctx: &egui::Context) {
+        let s = crate::os::ui::dialog_scale(self.ui_scale);
         if !self.show_nocturne {
             return;
         }
-        crate::probe::window_tick("nocturne");
         let lang = self.lang;
         let viewport_id = egui::ViewportId::from_hash_of("Nocturne");
         let mut builder = egui::ViewportBuilder::default()
             .with_title(lang.pick("夜曲 · 引擎设置", "Nocturne · Engine Settings"))
             .with_icon(app_icon())
             .with_transparent(false)
-            .with_inner_size([380.0, 680.0])
-            .with_min_inner_size([340.0, 560.0]);
+            .with_inner_size([380.0 * s, 680.0 * s])
+            .with_min_inner_size([340.0 * s, 560.0 * s]);
         if self.center_nocturne {
             self.center_nocturne = false;
             if let Some(pos) = centered_viewport_pos(ctx, 380.0, 680.0) {
                 builder = builder.with_position(pos);
             }
         }
+        ctx.show_viewport_deferred(viewport_id, builder, |ui, _class| {
+            crate::ui::app_ptr::with_app(|app| app.nocturne_window_ui(ui));
+        });
+    }
+
+    /// Body of the Nocturne window (deferred viewport: own pass).
+    fn nocturne_window_ui(&mut self, ui: &mut egui::Ui) {
+        crate::probe::window_tick("nocturne");
+        let s = crate::os::ui::dialog_scale(self.ui_scale);
+        let lang = self.lang;
         let mut close_requested = false;
         let pal = self.pal;
         let mut reset_requested = false;
@@ -219,7 +235,7 @@ impl kwp {
         let mut save_requested = false;
         let mut save_as_requested = false;
         let mut clear_requested: Option<String> = None;
-        ctx.show_viewport_immediate(viewport_id, builder, |ui, _class| {
+        {
             if ui.ctx().input(|i| i.viewport().close_requested()) {
                 close_requested = true;
             }
@@ -236,7 +252,7 @@ impl kwp {
                 .frame(
                     egui::Frame::NONE
                         .fill(pal.bg)
-                        .inner_margin(egui::Margin::same(14)),
+                        .inner_margin(egui::Margin::same((14.0 * s).round() as i8)),
                 )
                 .show(ui, |ui| {
                     ui.label(
@@ -244,7 +260,7 @@ impl kwp {
                             "夜曲 · 引擎设置",
                             "Nocturne · Engine Settings",
                         ))
-                        .size(20.0)
+                        .size(20.0 * s)
                         .strong()
                         .color(pal.text),
                     );
@@ -253,7 +269,7 @@ impl kwp {
                             "夜曲物理建模钢琴引擎",
                             "Nocturne physically modelled piano engine",
                         ))
-                        .size(10.5)
+                        .size(10.5 * s)
                         .color(pal.dim),
                     );
                     ui.add_space(6.0);
@@ -370,7 +386,7 @@ impl kwp {
                                 "当前音源不是内置合成器；选择夜曲后会切回内置音源。",
                                 "The active source is not the built-in synth; choosing a Nocturne preset switches back to it.",
                             ))
-                            .size(10.0)
+                            .size(10.0 * s)
                             .color(pal.accent),
                         );
                     }
@@ -425,7 +441,7 @@ impl kwp {
                             "修改出厂音色会自动转入「自定义」；松手后保存模型并在后台重建（约 1–3 秒）。",
                             "Editing a factory preset switches to Custom; on release the model is saved and rebuilt in the background (~1–3 s).",
                         ))
-                        .size(10.0)
+                        .size(10.0 * s)
                         .color(pal.dim),
                     );
                     ui.add_space(4.0);
@@ -450,14 +466,14 @@ impl kwp {
                                         self.nocturne_preset,
                                         lang,
                                     ))
-                                    .size(10.0)
+                                    .size(10.0 * s)
                                     .color(pal.dim),
                                 );
                             },
                         );
                     });
                 });
-        });
+        }
         if load_requested {
             self.load_nocturne_user_file();
         }
@@ -484,5 +500,7 @@ impl kwp {
                 self.persist_nocturne();
             }
         }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
     }
 }

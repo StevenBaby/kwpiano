@@ -1459,14 +1459,14 @@ dependencies = [
 
 [[package]]
 name = "kwp-vst2"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "kwpiano"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cpal",
  "crossbeam-queue",
@@ -1493,7 +1493,7 @@ dependencies = [
 
 [[package]]
 name = "kwpiano-vst2-host32"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "kwp-vst2",
  "winresource",

@@ -1,16 +1,71 @@
-use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::Duration;
 
+use wasapi::{
+    AudioClient, AudioRenderClient, DeviceEnumerator, DeviceState, Direction,
+    Handle as WasapiEvent, SampleType, StreamMode, WasapiError, WaveFormat, initialize_mta,
+};
+
+use crate::audio::{API_WASAPI_EX, AudioEngine, OutputBackend, OutputDeviceInfo, OutputHostInfo};
+use crate::log;
+use crate::os::audio::asio::ensure_pro_audio_thread;
+use crate::synth::{CHUNK_FRAMES, Preset, Synth, SynthShared};
+
+/// Enumerate active render endpoints for the WASAPI exclusive host. Runs on a
+/// short-lived worker thread so COM is initialised in an MTA on that thread.
+pub(crate) fn exclusive_host_info() -> Option<OutputHostInfo> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = initialize_mta();
+        let mut devices = Vec::new();
+        let mut default_device = None;
+        if let Ok(en) = DeviceEnumerator::new() {
+            if let Ok(def) = en.get_default_device(Direction::Render) {
+                default_device = def.get_id().ok();
+            }
+            if let Ok(col) = en.get_device_collection(Direction::Render) {
+                for d in &col {
+                    let Ok(d) = d else { continue };
+                    if !matches!(d.get_state(), Ok(DeviceState::Active)) {
+                        continue;
+                    }
+                    let (Ok(name), Ok(id)) = (d.get_friendlyname(), d.get_id()) else {
+                        continue;
+                    };
+                    devices.push(OutputDeviceInfo { name, id });
+                }
+            }
+        }
+        let _ = tx.send((devices, default_device));
+    });
+    let (devices, default_device) = rx.recv_timeout(Duration::from_secs(3)).ok()?;
+    log::log(format!(
+        "audio host {API_WASAPI_EX}: {} output device(s)",
+        devices.len()
+    ));
+    if devices.is_empty() {
+        return None;
+    }
+    Some(OutputHostInfo {
+        api: API_WASAPI_EX.to_string(),
+        cpal_id: None,
+        devices,
+        default_device,
+    })
+}
 // ----- WASAPI exclusive stream ------------------------------------------------
 
-pub(super) struct ExReady {
-    pub(super) sample_rate: u32,
-    pub(super) channels: u16,
-    pub(super) frames: usize,
-    pub(super) device_name: String,
-    pub(super) fmt: &'static str,
+pub(crate) struct ExReady {
+    pub(crate) sample_rate: u32,
+    pub(crate) channels: u16,
+    pub(crate) frames: usize,
+    pub(crate) device_name: String,
+    pub(crate) fmt: &'static str,
 }
 
-pub(super) struct ExSession {
+pub(crate) struct ExSession {
     client: AudioClient,
     render: AudioRenderClient,
     event: WasapiEvent,
@@ -24,7 +79,7 @@ pub(super) struct ExSession {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ExFmt {
+pub(crate) enum ExFmt {
     F32,
     I32,
     I24,
@@ -43,7 +98,7 @@ impl ExFmt {
 
 /// Open the render endpoint (by endpoint id, else default) and initialise an
 /// event-driven exclusive-mode stream, picking the best supported format.
-pub(super) fn ex_open(wanted_id: Option<&str>) -> Result<ExSession, String> {
+pub(crate) fn ex_open(wanted_id: Option<&str>) -> Result<ExSession, String> {
     let en =
         DeviceEnumerator::new().map_err(|e| format!("Failed to initialize audio device: {e}"))?;
     let mut device = None;
@@ -191,7 +246,7 @@ pub(super) fn ex_open(wanted_id: Option<&str>) -> Result<ExSession, String> {
     })
 }
 
-pub(super) fn run_exclusive(
+pub(crate) fn run_exclusive(
     session: ExSession,
     shared: Arc<SynthShared>,
     preset: Preset,
@@ -291,7 +346,7 @@ pub(super) fn run_exclusive(
     let _ = client.stop_stream();
 }
 
-pub(super) fn report(slot: &Arc<Mutex<Option<String>>>, msg: String) {
+pub(crate) fn report(slot: &Arc<Mutex<Option<String>>>, msg: String) {
     if let Ok(mut g) = slot.lock() {
         if g.is_none() {
             *g = Some(msg);
@@ -299,7 +354,7 @@ pub(super) fn report(slot: &Arc<Mutex<Option<String>>>, msg: String) {
     }
 }
 
-pub(super) fn write_sample(dst: &mut [u8], s: f32, fmt: ExFmt) {
+pub(crate) fn write_sample(dst: &mut [u8], s: f32, fmt: ExFmt) {
     let s = s.clamp(-1.0, 1.0);
     match fmt {
         ExFmt::F32 => dst[..4].copy_from_slice(&s.to_le_bytes()),
@@ -319,7 +374,7 @@ pub(super) fn write_sample(dst: &mut [u8], s: f32, fmt: ExFmt) {
     }
 }
 
-pub(super) fn write_exclusive_frames(
+pub(crate) fn write_exclusive_frames(
     synth: &mut Synth,
     scratch: &mut [f32],
     dst: &mut [u8],
@@ -351,85 +406,114 @@ pub(super) fn write_exclusive_frames(
     }
 }
 
-// ----- cpal output stream (WASAPI shared / ASIO) ------------------------------
+// ----- WASAPI exclusive OutputBackend ------------------------------------------
 
-pub(super) fn build_stream(
-    device: &cpal::Device,
-    cfg: &StreamConfig,
-    fmt: SampleFormat,
-    shared: Arc<SynthShared>,
-    preset: Preset,
-    error: Arc<Mutex<Option<String>>>,
-) -> Result<cpal::Stream, String> {
-    match fmt {
-        SampleFormat::F32 => build::<f32>(device, cfg, shared, preset, error),
-        SampleFormat::F64 => build::<f64>(device, cfg, shared, preset, error),
-        SampleFormat::I16 => build::<i16>(device, cfg, shared, preset, error),
-        SampleFormat::U16 => build::<u16>(device, cfg, shared, preset, error),
-        SampleFormat::I32 => build::<i32>(device, cfg, shared, preset, error),
-        SampleFormat::I8 => build::<i8>(device, cfg, shared, preset, error),
-        SampleFormat::U8 => build::<u8>(device, cfg, shared, preset, error),
-        other => Err(format!("unsupported output sample format {other:?}")),
+/// Stop handle for the WASAPI exclusive writer thread.
+struct ExclusiveHandle {
+    stop: Arc<AtomicBool>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ExclusiveHandle {
+    fn stop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
     }
 }
 
-pub(super) fn build<T>(
-    device: &cpal::Device,
-    cfg: &StreamConfig,
-    shared: Arc<SynthShared>,
-    preset: Preset,
-    error: Arc<Mutex<Option<String>>>,
-) -> Result<cpal::Stream, String>
-where
-    T: SizedSample + FromSample<f32>,
-{
-    let sample_rate = cfg.sample_rate;
-    let channels = (cfg.channels as usize).max(1);
-    let mut synth = Synth::new(sample_rate, shared, preset);
-    // Allocated once here, never inside the callback.
-    let mut scratch = vec![0f32; CHUNK_FRAMES * 2];
-    let err_slot = error;
-    device
-        .build_output_stream(
-            cfg.clone(),
-            move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-                let frames = data.len() / channels;
-                let mut done = 0usize;
-                while done < frames {
-                    let n = (frames - done).min(CHUNK_FRAMES);
-                    let buf = &mut scratch[..n * 2];
-                    synth.render(buf);
-                    for i in 0..n {
-                        let l = buf[2 * i];
-                        let r = buf[2 * i + 1];
-                        let base = (done + i) * channels;
-                        if channels == 1 {
-                            data[base] = T::from_sample((l + r) * 0.5);
-                        } else {
-                            data[base] = T::from_sample(l);
-                            data[base + 1] = T::from_sample(r);
-                            for c in 2..channels {
-                                data[base + c] = T::from_sample(0.0f32);
-                            }
-                        }
-                    }
-                    done += n;
+impl Drop for ExclusiveHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// WASAPI exclusive output backend (Windows-only).
+pub(crate) struct ExclusiveBackend;
+
+impl ExclusiveBackend {
+    /// Open the device, start the writer thread and store the handle on the
+    /// engine. Fills in `sample_rate` / `channels` / `device_name` /
+    /// `buffer_frames` / `stream` on success.
+    fn start_exclusive(
+        engine: &mut AudioEngine,
+        preset: Preset,
+        wanted_id: Option<&str>,
+        fallback_name: &str,
+    ) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel::<Result<ExReady, String>>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let shared = engine.shared.clone();
+        let err_slot = engine.error_slot();
+        let dev_id = wanted_id.map(str::to_string);
+        let stop_thread = stop.clone();
+        let join = thread::spawn(move || {
+            ensure_pro_audio_thread();
+            match ex_open(dev_id.as_deref()) {
+                Ok(session) => run_exclusive(session, shared, preset, stop_thread, err_slot, tx),
+                Err(e) => {
+                    let _ = tx.send(Err(e));
                 }
-            },
-            move |err: cpal::Error| {
-                // Xruns are transient and recoverable; reroute/realtime notices
-                // do not stop playback either.
-                if matches!(
-                    err.kind(),
-                    cpal::ErrorKind::Xrun
-                        | cpal::ErrorKind::DeviceChanged
-                        | cpal::ErrorKind::RealtimeDenied
-                ) {
-                    return;
-                }
-                report(&err_slot, err.to_string());
-            },
-            None,
-        )
-        .map_err(|e| e.to_string())
+            }
+        });
+
+        match rx.recv_timeout(Duration::from_secs(4)) {
+            Ok(Ok(r)) => {
+                let ms = r.frames as f32 / r.sample_rate.max(1) as f32 * 1000.0;
+                log::log(format!(
+                    "audio output: {API_WASAPI_EX} · {} @ {} Hz, {} ch, {}, buffer {} frames ({ms:.1} ms)",
+                    r.device_name, r.sample_rate, r.channels, r.fmt, r.frames
+                ));
+                engine.sample_rate = r.sample_rate;
+                engine.channels = r.channels;
+                engine.device_name = r.device_name;
+                engine.buffer_frames = r.frames as u32;
+                engine.running = true;
+                engine.replace_stream(Box::new(ExclusiveHandle {
+                    stop,
+                    join: Some(join),
+                }));
+                Ok(())
+            }
+            Ok(Err(e)) => {
+                let _ = join.join();
+                log::log(format!(
+                    "audio output failed: {API_WASAPI_EX} · {fallback_name}: {e}"
+                ));
+                engine.device_name = fallback_name.to_string();
+                engine.error_text = e.clone();
+                Err(e)
+            }
+            Err(_) => {
+                // Device init hung: tell the thread to stop and detach it.
+                stop.store(true, Ordering::Relaxed);
+                drop(join);
+                let msg = "Exclusive-mode open timed out (4 s)".to_string();
+                log::log(format!(
+                    "audio output failed: {API_WASAPI_EX} · {fallback_name}: {msg}"
+                ));
+                engine.device_name = fallback_name.to_string();
+                engine.error_text = msg.clone();
+                Err(msg)
+            }
+        }
+    }
+}
+
+impl OutputBackend for ExclusiveBackend {
+    fn start(
+        &self,
+        engine: &mut AudioEngine,
+        preset: Preset,
+        device: &OutputDeviceInfo,
+    ) -> Result<(), String> {
+        ExclusiveBackend::start_exclusive(engine, preset, Some(device.id.as_str()), &device.name)
+    }
+}
+
+/// The WASAPI exclusive backend for this platform.
+pub(crate) fn exclusive_backend() -> Option<&'static dyn OutputBackend> {
+    static BACKEND: ExclusiveBackend = ExclusiveBackend;
+    Some(&BACKEND)
 }

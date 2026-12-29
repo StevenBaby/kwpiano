@@ -13,7 +13,6 @@ mod native_mp3;
 mod native_mp4;
 
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -227,19 +226,7 @@ pub(super) fn resolve_export_fpm_key(
 }
 
 pub fn kill_pid(pid: u32) {
-    if pid == 0 {
-        return;
-    }
-    let mut cmd = Command::new("taskkill");
-    cmd.args(["/F", "/PID", &pid.to_string()])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let _ = cmd.spawn();
+    crate::os::process::kill(pid);
 }
 
 /// One RGBA frame rendered offscreen from the app's main UI.

@@ -285,23 +285,22 @@ pub(super) fn is_white(n: u8) -> bool {
 pub(super) fn build_fonts(include_cjk: bool) -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     if include_cjk {
-        for path in [
-            "C:/Windows/Fonts/msyh.ttc",
-            "C:/Windows/Fonts/simhei.ttf",
-            "C:/Windows/Fonts/Deng.ttf",
-        ] {
+        for path in crate::os::fonts::cjk_font_candidates() {
             let t_read = std::time::Instant::now();
-            if let Ok(bytes) = std::fs::read(path) {
+            if let Ok(bytes) = std::fs::read(&path) {
                 crate::log::log(format!(
                     "fonts: read {path} ({:.1} MB) in {:.1} ms",
                     bytes.len() as f64 / (1024.0 * 1024.0),
                     t_read.elapsed().as_secs_f64() * 1000.0
                 ));
+                let face = crate::os::fonts::cjk_face_index(&path);
                 fonts.font_data.insert(
                     "cjk".to_owned(),
-                    Arc::new(egui::FontData::from_owned(bytes)),
+                    Arc::new(egui::FontData::from_blob(Arc::new(bytes), face)),
                 );
                 for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+                    // Keep the bundled Latin fonts primary and use the system
+                    // CJK font only as fallback (matches pre-port UI metrics).
                     fonts
                         .families
                         .entry(family)

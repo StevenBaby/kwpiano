@@ -1,34 +1,31 @@
 //! Computer-keyboard play input.
 //!
-//! Polls the physical keyboard on a dedicated 1 ms thread (`GetAsyncKeyState`)
-//! and turns key edges into synth events through the active FreePiano `.map`
-//! keymap (see `keymap.rs`). The keymap has two hands (input channels 0/1):
-//! the main block is hand 0 (left / accompaniment), the numpad + arrows are
-//! hand 1 (right / melody); each hand has its own octave shift (F5/F6 vs
-//! F7/F8) and velocity (F9/F10 vs F11/F12), exactly like FreePiano.
-//!
-//! Polling gives every numpad key its own virtual-key code (egui merges numpad
-//! digits with the number row). The one key Win32 does not separate by VK is
-//! Enter: a low-level keyboard hook watches the extended flag so main Enter
-//! and numpad Enter stay two distinct keys (`VK_RETURN` / `VK_NUMENTER`).
+//! On Windows the physical keyboard is polled on a dedicated 1 ms thread
+//! (`GetAsyncKeyState`) — see `os::windows::keys::runtime`; on Linux the
+//! keyboard comes from evdev / egui key events — see `os::linux::keys`.
+//! Both feed the same `KeyMap` (VK → note offset / function) and `PlayState`
+//! (octave / velocity / key signature per hand), and emit the same
+//! `KeyAction`s. The keymap has two hands (input channels 0/1): the main
+//! block is hand 0 (left / accompaniment), the numpad + arrows are hand 1
+//! (right / melody); each hand has its own octave shift (F5/F6 vs F7/F8) and
+//! velocity (F9/F10 vs F11/F12), exactly like FreePiano.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::thread::JoinHandle;
 
 use eframe::egui;
 
-use crate::keymap::{FuncKind, KeyFunc, KeyMap};
-use crate::synth::{NOTE_MAX, NOTE_MIN, SynthMsg, SynthShared};
+use crate::keymap::{KeyFunc, KeyMap};
+use crate::synth::SynthShared;
 
 /// Per-hand octave shift limits (channels are clamped further by the 88-key
 /// range check on every note).
 pub const OCTAVE_MIN: i32 = -3;
 pub const OCTAVE_MAX: i32 = 3;
 
-// Virtual-key codes (Win32).
+// Virtual-key codes (Win32 numbering; the shared keymap is keyed by them).
 pub const VK_BACK: u16 = 0x08;
 pub const VK_TAB: u16 = 0x09;
 pub const VK_RETURN: u16 = 0x0D;
@@ -132,6 +129,7 @@ pub const VK_OEM_4: u16 = 0xDB; // [ {
 pub const VK_OEM_5: u16 = 0xDC; // \\ |
 pub const VK_OEM_6: u16 = 0xDD; // ] }
 pub const VK_OEM_7: u16 = 0xDE; // ' "
+
 /// Synthetic code for the numpad Enter key (Win32 reports both Enters as
 /// `VK_RETURN`; the low-level hook splits them into VK_RETURN / VK_NUMENTER).
 pub const VK_NUMENTER: u16 = 0xFE;
@@ -276,7 +274,7 @@ impl PlayState {
         }
     }
 
-    fn new(oct: [i32; 2], vel: [i32; 2], key_sig: i32) -> Self {
+    pub(crate) fn new(oct: [i32; 2], vel: [i32; 2], key_sig: i32) -> Self {
         let base = PlayGroupState::from_hands(oct, vel, key_sig);
         let arr = [base; DEFAULT_GROUP_COUNT];
         Self::from_groups(&arr, 0)
@@ -354,17 +352,15 @@ impl PlayState {
         if idx >= self.group_count() {
             return false;
         }
-        let next = g.clamped();
-        if self.read_slot(idx) == next {
+        if self.read_slot(idx) == g.clamped() {
             return false;
         }
-        self.write_slot(idx, next);
+        self.write_slot(idx, g);
         true
     }
 
     pub fn set_current_group_state(&self, g: PlayGroupState) -> bool {
-        let idx = self.group_index();
-        self.set_group_state(idx, g)
+        self.set_group_state(self.group_index(), g)
     }
 
     /// Replace the live setting groups (e.g. with an FPM file's embedded
@@ -383,20 +379,6 @@ impl PlayState {
         true
     }
 
-    pub fn adjust_group(&self, delta: i32) -> bool {
-        let n = self.group_count();
-        if n <= 1 || delta == 0 {
-            return false;
-        }
-        let cur = self.group_index() as i32;
-        let next = (cur + delta).rem_euclid(n as i32) as usize;
-        if next as i32 == cur {
-            return false;
-        }
-        self.group.store(next, Ordering::Relaxed);
-        true
-    }
-
     pub fn set_group(&self, idx: usize) -> bool {
         if idx >= self.group_count() {
             return false;
@@ -406,6 +388,17 @@ impl PlayState {
             return false;
         }
         self.group.store(idx, Ordering::Relaxed);
+        true
+    }
+
+    pub fn adjust_group(&self, delta: i32) -> bool {
+        let n = self.group_count() as i32;
+        let cur = self.group_index();
+        let next = (cur as i32 + delta).rem_euclid(n) as usize;
+        if next == cur {
+            return false;
+        }
+        self.group.store(next, Ordering::Relaxed);
         true
     }
 
@@ -457,7 +450,24 @@ impl PlayState {
         true
     }
 
-    fn set_octave_value(&self, ch: usize, v: i32) -> bool {
+    pub fn octave(&self, ch: usize) -> i32 {
+        let gi = self.group_index();
+        let slot = self.read_slot(gi);
+        slot.octaves[ch.min(CHANNELS - 1)]
+    }
+
+    pub fn velocity(&self, ch: usize) -> i32 {
+        let gi = self.group_index();
+        let slot = self.read_slot(gi);
+        slot.velocities[ch.min(CHANNELS - 1)]
+    }
+
+    pub fn adjust_octave(&self, ch: usize, delta: i32) -> bool {
+        let cur = self.octave(ch);
+        self.set_octave_value(ch, cur + delta)
+    }
+
+    pub fn set_octave_value(&self, ch: usize, v: i32) -> bool {
         let gi = self.group_index();
         let slot = &self.oct[gi][ch.min(CHANNELS - 1)];
         let next = v.clamp(OCTAVE_MIN, OCTAVE_MAX);
@@ -468,20 +478,7 @@ impl PlayState {
         true
     }
 
-    pub fn octave(&self, ch: usize) -> i32 {
-        self.oct[self.group_index()][ch.min(CHANNELS - 1)].load(Ordering::Relaxed)
-    }
-
-    pub fn velocity(&self, ch: usize) -> i32 {
-        self.vel[self.group_index()][ch.min(CHANNELS - 1)].load(Ordering::Relaxed)
-    }
-
-    fn adjust_octave(&self, ch: usize, delta: i32) -> bool {
-        let cur = self.octave(ch);
-        self.set_octave_value(ch, cur + delta)
-    }
-
-    fn adjust_velocity(&self, ch: usize, delta: i32) -> bool {
+    pub fn adjust_velocity(&self, ch: usize, delta: i32) -> bool {
         let slot = &self.vel[self.group_index()][ch.min(CHANNELS - 1)];
         let cur = slot.load(Ordering::Relaxed);
         let next = (cur + delta).clamp(0, 127);
@@ -492,16 +489,7 @@ impl PlayState {
         true
     }
 
-    /// Reset the current group's velocities to a newly selected keymap's
-    /// base velocities.
-    fn set_velocities(&self, vels: [u8; 2]) {
-        let gi = self.group_index();
-        for (i, &v) in vels.iter().enumerate() {
-            self.vel[gi][i].store(v.min(127) as i32, Ordering::Relaxed);
-        }
-    }
-
-    fn set_velocity(&self, ch: usize, v: i32) -> bool {
+    pub fn set_velocity(&self, ch: usize, v: i32) -> bool {
         let slot = &self.vel[self.group_index()][ch.min(CHANNELS - 1)];
         let next = v.clamp(0, 127);
         if slot.load(Ordering::Relaxed) == next {
@@ -511,12 +499,20 @@ impl PlayState {
         true
     }
 
-    /// Key code 0..=14 (C, Db, D, Eb, E, F, F#, G, Ab, A, Bb, B, C#, Cb, Gb).
+    /// Reset the current group's velocities to a newly selected keymap's
+    /// base velocities.
+    pub(crate) fn set_velocities(&self, vels: [u8; 2]) {
+        let gi = self.group_index();
+        for (i, &v) in vels.iter().enumerate() {
+            self.vel[gi][i].store(v.min(127) as i32, Ordering::Relaxed);
+        }
+    }
+
     pub fn key_sig(&self) -> i32 {
         self.key_sig[self.group_index()].load(Ordering::Relaxed)
     }
 
-    fn adjust_key(&self, delta: i32) -> bool {
+    pub fn adjust_key(&self, delta: i32) -> bool {
         let slot = &self.key_sig[self.group_index()];
         let cur = slot.load(Ordering::Relaxed);
         let cur_semi = key_sig_semitone(cur);
@@ -528,7 +524,7 @@ impl PlayState {
         true
     }
 
-    fn set_key(&self, idx: i32) -> bool {
+    pub fn set_key(&self, idx: i32) -> bool {
         let slot = &self.key_sig[self.group_index()];
         let next = idx.rem_euclid(15);
         if next == slot.load(Ordering::Relaxed) {
@@ -556,28 +552,28 @@ impl PlayState {
 }
 
 /// Bit set of physical keys currently held down (for per-keycap highlights).
-struct PressedKeys {
+pub(crate) struct PressedKeys {
     bits: [AtomicU64; 4],
 }
 
 impl PressedKeys {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             bits: std::array::from_fn(|_| AtomicU64::new(0)),
         }
     }
 
-    fn clear(&self) {
+    pub(crate) fn clear(&self) {
         for x in &self.bits {
             x.store(0, Ordering::Relaxed);
         }
     }
 
-    fn mask(&self) -> [u64; 4] {
+    pub(crate) fn mask(&self) -> [u64; 4] {
         std::array::from_fn(|i| self.bits[i].load(Ordering::Relaxed))
     }
 
-    fn replace(&self, mask: [u64; 4]) {
+    pub(crate) fn replace(&self, mask: [u64; 4]) {
         for (x, v) in self.bits.iter().zip(mask) {
             x.store(v, Ordering::Relaxed);
         }
@@ -587,6 +583,18 @@ impl PressedKeys {
         let i = (vk >> 6) as usize & 3;
         let b = 1u64 << (vk & 63);
         self.bits[i].load(Ordering::Relaxed) & b != 0
+    }
+
+    /// Set or clear one key's bit (Linux egui/evdev keyboard keycap highlight).
+    #[allow(dead_code)]
+    pub(crate) fn set(&self, vk: u16, down: bool) {
+        let i = (vk >> 6) as usize & 3;
+        let b = 1u64 << (vk & 63);
+        let cur = self.bits[i].load(Ordering::Relaxed);
+        let next = if down { cur | b } else { cur & !b };
+        if next != cur {
+            self.bits[i].store(next, Ordering::Relaxed);
+        }
     }
 }
 
@@ -625,7 +633,7 @@ impl LiveKeySnapshot {
     }
 }
 
-/// Polling thread handle for the computer keyboard + the active keymap.
+/// Keyboard backend thread handle + the active keymap.
 pub struct KeyboardEngine {
     state: Arc<PlayState>,
     enabled: Arc<AtomicBool>,
@@ -636,6 +644,7 @@ pub struct KeyboardEngine {
     stop: Arc<AtomicBool>,
     pressed: Arc<PressedKeys>,
     join: Option<JoinHandle<()>>,
+    platform: crate::os::keys::Platform,
 }
 
 impl KeyboardEngine {
@@ -663,15 +672,21 @@ impl KeyboardEngine {
         let pressed = Arc::new(PressedKeys::new());
         let (tx, rx) = channel();
         let (map_tx, map_rx) = channel();
-        let en = enabled.clone();
-        let bg = background_play.clone();
-        let block = block_system_hotkeys.clone();
-        let st = stop.clone();
-        let pr = pressed.clone();
-        let ps = state.clone();
-        let join = thread::spawn(move || {
-            runtime::run(shared, ctx, ps, en, bg, block, st, pr, tx, keymap, map_rx)
-        });
+        let platform = crate::os::keys::Platform::new(&keymap, &state);
+        let join = platform.start(
+            shared,
+            ctx,
+            state.clone(),
+            enabled.clone(),
+            background_play.clone(),
+            block_system_hotkeys.clone(),
+            stop.clone(),
+            pressed.clone(),
+            tx,
+            keymap.clone(),
+            map_rx,
+        );
+
         Self {
             state,
             enabled,
@@ -682,6 +697,7 @@ impl KeyboardEngine {
             stop,
             pressed,
             join: Some(join),
+            platform,
         }
     }
 
@@ -833,11 +849,19 @@ impl KeyboardEngine {
     /// Swap in a new keymap at runtime (held notes are released first; the
     /// hands' velocities reset to the new map's base velocities).
     pub fn set_keymap(&self, map: KeyMap) {
+        self.platform.set_keymap(map.clone());
         let _ = self.maps.send(map);
     }
 
     pub fn poll(&self) -> Option<KeyAction> {
         self.actions.try_recv().ok()
+    }
+
+    /// Per-frame keyboard housekeeping (egui key-event fallback on Linux; a
+    /// no-op on Windows where the polling thread handles it).
+    pub fn poll_linux(&self, ctx: &egui::Context, shared: &SynthShared) {
+        self.platform
+            .poll(ctx, &self.enabled, &self.state, shared, &self.pressed);
     }
 }
 
@@ -850,16 +874,16 @@ impl Drop for KeyboardEngine {
     }
 }
 
-/// Lookup tables built from a KeyMap for the 1 ms polling loop.
-struct Tables {
+/// Lookup tables built from a KeyMap for the keyboard backends.
+pub(crate) struct Tables {
     /// vk → (semitone offset from C4, hand channel 0/1)
-    note: [Option<(i32, u8)>; 256],
-    func: [Option<KeyFunc>; 256],
-    watch: Vec<u16>,
+    pub(crate) note: [Option<(i32, u8)>; 256],
+    pub(crate) func: [Option<KeyFunc>; 256],
+    pub(crate) watch: Vec<u16>,
 }
 
 impl Tables {
-    fn build(map: &KeyMap) -> Self {
+    pub(crate) fn build(map: &KeyMap) -> Self {
         let mut note = [None; 256];
         let mut func = [None; 256];
         let mut watch: Vec<u16> = Vec::with_capacity(map.notes.len() + map.funcs.len());
@@ -884,22 +908,21 @@ impl Tables {
     }
 }
 
-mod hook;
-#[cfg(windows)]
-mod raw_input;
-mod runtime;
 #[cfg(test)]
-mod tests;
-mod win;
+mod tests {
+    use crate::keymap::FuncKind;
+    use crate::synth::{NOTE_MAX, NOTE_MIN};
+    include!("tests.rs");
+}
 
 /// Install the global low-level keyboard hook on the UI thread (winit pumps
 /// its messages, so callbacks fire reliably and can block system hotkeys).
 pub fn install_keyboard_hook() -> bool {
-    hook::install()
+    crate::os::keys::install()
 }
 
 /// Unregister process-wide keyboard raw input so the low-level hook works
 /// while kwpiano is the foreground window.
 pub fn unregister_raw_keyboard_input() {
-    raw_input::unregister_raw_keyboard();
+    crate::os::keys::unregister_raw_keyboard();
 }

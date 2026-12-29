@@ -9,10 +9,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crossbeam_queue::ArrayQueue;
-use kwp_vst2::Vst2Instance;
-use kwp_vst2::Vst2Scratch;
-use kwp_vst2::bridge::{BLOCK_FRAMES as V2_BLOCK_FRAMES, Vst2Bridge};
-use kwp_vst2::editor::Vst2EditorWindow;
 use vst3_host::Vst3Host;
 use vst3_host::audio::AudioBuffers;
 use vst3_host::midi::{MidiChannel, MidiEvent};
@@ -52,7 +48,7 @@ pub enum VstKind {
     Unknown,
 }
 
-/// One discovered plug-in (path scan only — the plug-in is not loaded).
+/// One discovered plug-in (path scan only 鈥?the plug-in is not loaded).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VstEntry {
     pub name: String,
@@ -255,28 +251,9 @@ pub fn probe_cli(path: &Path) {
                 name: String::new(),
             },
         },
-        VstFormat::Vst2_64 => match kwp_vst2::Vst2Instance::load(path, 48_000, 512) {
-            Ok(inst) => {
-                let info = inst.info();
-                let kind = if info.is_instrument() {
-                    VstKind::Instrument
-                } else {
-                    VstKind::Effect
-                };
-                let res = ProbeResult {
-                    kind,
-                    vendor: info.vendor.clone(),
-                    name: info.name.clone(),
-                };
-                drop(inst);
-                res
-            }
-            Err(e) if e.contains("not a VST instrument") => ProbeResult {
-                kind: VstKind::Effect,
-                vendor: String::new(),
-                name: String::new(),
-            },
-            Err(_) => ProbeResult {
+        VstFormat::Vst2_64 => match crate::os::vst::vst2::probe_64(path) {
+            Some((kind, vendor, name)) => ProbeResult { kind, vendor, name },
+            None => ProbeResult {
                 kind: VstKind::Unknown,
                 vendor: String::new(),
                 name: String::new(),
@@ -322,11 +299,7 @@ pub fn probe_plugin_process(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+    crate::os::process::hide_console(&mut cmd);
     let mut child = cmd.spawn().ok()?;
     let mut stdout = child.stdout.take()?;
     let deadline = std::time::Instant::now() + timeout;
@@ -477,86 +450,8 @@ impl VstMetaCache {
 
 /// Read the CompanyName (fallback ProductName) from a DLL's version resource
 /// without loading the DLL. Empty when the file has no version info.
-#[cfg(windows)]
 fn file_vendor(path: &Path) -> String {
-    use std::ffi::c_void;
-    use std::os::windows::ffi::OsStrExt;
-    #[link(name = "version")]
-    unsafe extern "system" {
-        fn GetFileVersionInfoSizeW(filename: *const u16, handle: *mut u32) -> u32;
-        fn GetFileVersionInfoW(
-            filename: *const u16,
-            handle: u32,
-            len: u32,
-            data: *mut c_void,
-        ) -> i32;
-        fn VerQueryValueW(
-            block: *const c_void,
-            sub_block: *const u16,
-            out: *mut *mut c_void,
-            len: *mut u32,
-        ) -> i32;
-    }
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    unsafe {
-        let mut handle = 0u32;
-        let size = GetFileVersionInfoSizeW(wide.as_ptr(), &mut handle);
-        if size == 0 {
-            return String::new();
-        }
-        let mut data = vec![0u8; size as usize];
-        if GetFileVersionInfoW(wide.as_ptr(), 0, size, data.as_mut_ptr() as *mut c_void) == 0 {
-            return String::new();
-        }
-        let translation: Vec<u16> = "\\VarFileInfo\\Translation\0".encode_utf16().collect();
-        let mut ptr: *mut c_void = std::ptr::null_mut();
-        let mut len = 0u32;
-        if VerQueryValueW(
-            data.as_ptr() as *const c_void,
-            translation.as_ptr(),
-            &mut ptr,
-            &mut len,
-        ) == 0
-            || ptr.is_null()
-            || len < 4
-        {
-            return String::new();
-        }
-        let lang = *(ptr as *const u16);
-        let cp = *(ptr as *const u16).add(1);
-        for field in ["CompanyName", "ProductName"] {
-            let sub = format!("\\StringFileInfo\\{lang:04x}{cp:04x}\\{field}\0");
-            let sub_w: Vec<u16> = sub.encode_utf16().collect();
-            let mut p: *mut c_void = std::ptr::null_mut();
-            let mut l = 0u32;
-            if VerQueryValueW(
-                data.as_ptr() as *const c_void,
-                sub_w.as_ptr(),
-                &mut p,
-                &mut l,
-            ) != 0
-                && !p.is_null()
-                && l > 0
-            {
-                let slice = std::slice::from_raw_parts(p as *const u16, l as usize);
-                let text = String::from_utf16_lossy(slice);
-                let text = text.trim_matches('\0').trim().to_string();
-                if !text.is_empty() {
-                    return text;
-                }
-            }
-        }
-        String::new()
-    }
-}
-
-#[cfg(not(windows))]
-fn file_vendor(_path: &Path) -> String {
-    String::new()
+    crate::os::vst::file_vendor(path)
 }
 
 /// Decide from loaded VST3 metadata whether it is a playable instrument.
@@ -626,27 +521,7 @@ pub fn scan_folders(extra: &[PathBuf], excluded: &[PathBuf]) -> Vec<PathBuf> {
 
 /// Directories scanned for VST3 plug-ins, besides the standard system ones.
 pub fn scan_dirs() -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        let pf = PathBuf::from(pf);
-        dirs.push(pf.join("Common Files").join("VST3"));
-        dirs.push(pf.join("Common Files").join("Steinberg").join("VST3"));
-        dirs.push(pf.join("Steinberg").join("VSTPlugins"));
-        dirs.push(pf.join("VstPlugins"));
-        dirs.push(pf.join("VSTPlugins"));
-    }
-    if let Some(pf86) = std::env::var_os("ProgramFiles(x86)") {
-        let pf86 = PathBuf::from(pf86);
-        dirs.push(pf86.join("Common Files").join("VST3"));
-    }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        dirs.push(
-            PathBuf::from(local)
-                .join("Programs")
-                .join("Common")
-                .join("VST3"),
-        );
-    }
+    let mut dirs = crate::os::vst::vst3_scan_dirs();
     if let Some(dir) = user_vst_dir() {
         dirs.push(dir);
     }
@@ -658,34 +533,20 @@ pub fn user_vst_dir() -> Option<PathBuf> {
     Some(crate::paths::vst3_dir())
 }
 
-/// `<data dir>\vst2` — drop `.dll` VST2 plug-ins here.
+/// `<data dir>\vst2` 鈥?drop `.dll` VST2 plug-ins here.
 pub fn user_vst2_dir() -> Option<PathBuf> {
     Some(crate::paths::vst2_dir())
 }
 
 fn vst2_scan_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
-    let mut add = |base: Option<std::ffi::OsString>, rel: &[&str]| {
-        if let Some(base) = base {
-            let mut p = PathBuf::from(base);
-            for r in rel {
-                p.push(r);
-            }
-            dirs.push(p);
+    for (base, rel) in crate::os::vst::vst2_scan_bases() {
+        let mut p = base;
+        for r in rel {
+            p.push(r);
         }
-    };
-    let pf = std::env::var_os("ProgramFiles");
-    add(pf.clone(), &["Steinberg", "VSTPlugins"]);
-    add(pf.clone(), &["Common Files", "Steinberg", "VSTPlugins"]);
-    add(pf.clone(), &["Common Files", "VST2"]);
-    add(pf.clone(), &["VstPlugins"]);
-    add(pf.clone(), &["VSTPlugins"]);
-    let pf86 = std::env::var_os("ProgramFiles(x86)");
-    add(pf86.clone(), &["Steinberg", "VSTPlugins"]);
-    add(pf86.clone(), &["Common Files", "Steinberg", "VSTPlugins"]);
-    add(pf86.clone(), &["Common Files", "VST2"]);
-    add(pf86.clone(), &["VstPlugins"]);
-    add(pf86.clone(), &["VSTPlugins"]);
+        dirs.push(p);
+    }
     if let Some(dir) = user_vst2_dir() {
         dirs.push(dir);
     }
@@ -756,7 +617,7 @@ fn walk_vst2_dlls(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 
 /// Whether the optional 32-bit VST2 helper exists next to the app.
 pub fn vst2_32_supported() -> bool {
-    bridge_worker_path().exists()
+    crate::os::vst::vst2::bridge_worker_path().exists()
 }
 
 fn scan_vst2_plugins_in(dirs: &[PathBuf]) -> Vec<VstEntry> {
@@ -834,44 +695,6 @@ pub fn scan_plugins_in(dirs: &[PathBuf]) -> Vec<VstEntry> {
     entries
 }
 
-/// Path of the 32-bit bridge helper next to the app (or in the cargo target
-/// directory when running a debug build).
-pub fn bridge_worker_path() -> PathBuf {
-    const VERSIONED: &str = concat!("kwpiano-vst2-host32-v", env!("CARGO_PKG_VERSION"), ".exe");
-    const LEGACY: &str = "kwpiano-vst2-host32.exe";
-    let Ok(exe) = std::env::current_exe() else {
-        return PathBuf::from(VERSIONED);
-    };
-    let dir = exe.parent().unwrap_or(Path::new("."));
-    // Prefer the versioned helper, then keep accepting an old unversioned copy.
-    for name in [VERSIONED, LEGACY] {
-        let direct = dir.join(name);
-        if direct.exists() {
-            return direct;
-        }
-    }
-    // Walk up to a cargo `target` directory (handles debug/release runs and
-    // test binaries) and look for the i686 worker built by build.ps1 / cargo.
-    for anc in dir.ancestors().take(10) {
-        if anc.file_name().and_then(|s| s.to_str()) == Some("target") {
-            for prof in ["release", "debug"] {
-                let worker_dir = anc.join("i686-pc-windows-msvc").join(prof);
-                for name in [VERSIONED, LEGACY] {
-                    let p = worker_dir.join(name);
-                    if p.exists() {
-                        return p;
-                    }
-                }
-                let p = worker_dir.join(LEGACY);
-                if p.exists() {
-                    return p;
-                }
-            }
-        }
-    }
-    dir.join(VERSIONED)
-}
-
 mod handle;
 mod instance;
 mod state;
@@ -912,7 +735,7 @@ pub use handle::*;
 pub use instance::*;
 use state::*;
 
-/// `<data dir>\vst_state` — one saved parameter-state file per plug-in.
+/// `<data dir>\vst_state` 鈥?one saved parameter-state file per plug-in.
 pub fn state_dir() -> Option<PathBuf> {
     Some(crate::paths::vst_state_dir())
 }

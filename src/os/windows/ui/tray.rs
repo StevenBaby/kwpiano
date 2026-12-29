@@ -4,7 +4,6 @@
 //! `win_beep`, which forwards tray messages here). Left-click restores the
 //! window; right-click shows Show / Exit. The menu language follows the UI.
 
-#[cfg(windows)]
 mod imp {
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -311,33 +310,7 @@ mod imp {
     }
 }
 
-#[cfg(windows)]
 pub use imp::{
     handle_message, install, remember_window, restore_window_placement, set_language, set_visible,
     shutdown, take_exit_request, take_show_request,
 };
-
-#[cfg(not(windows))]
-pub fn install(_hwnd: isize, _ctx: eframe::egui::Context, _visible: bool) {}
-#[cfg(not(windows))]
-pub fn set_visible(_visible: bool) {}
-#[cfg(not(windows))]
-pub fn set_language(_zh: bool) {}
-#[cfg(not(windows))]
-pub fn shutdown() {}
-#[cfg(not(windows))]
-pub fn take_show_request() -> bool {
-    false
-}
-#[cfg(not(windows))]
-pub fn take_exit_request() -> bool {
-    false
-}
-#[cfg(not(windows))]
-pub fn handle_message(_hwnd: *mut std::ffi::c_void, _msg: u32, _wp: usize, _lp: isize) -> bool {
-    false
-}
-#[cfg(not(windows))]
-pub fn remember_window(_hwnd: isize) {}
-#[cfg(not(windows))]
-pub fn restore_window_placement(_hwnd: isize) {}

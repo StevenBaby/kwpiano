@@ -144,7 +144,8 @@ pub(super) fn api_mcp_log_json(query: &str) -> Value {
 pub(super) fn api_info_json() -> Value {
     json!({
         "name": "kwpiano",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": crate::version_full(),
+        "build": crate::build_info_json(),
         "pid": std::process::id(),
         "mcp_host": host_from_config(),
         "mcp_port": port_from_config(),

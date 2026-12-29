@@ -170,21 +170,21 @@ pub(super) fn fixed_value_box(
     .inner
 }
 
-/// Bring an already-visible immediate viewport window to the foreground.
-/// Toggling always-on-top briefly makes Windows raise it above other apps even
-/// when SetForegroundWindow alone would be ignored.
-pub(super) fn raise_viewport(ctx: &egui::Context, key: &str) {
-    let id = egui::ViewportId::from_hash_of(key);
-    ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Minimized(false));
-    ctx.send_viewport_cmd_to(
-        id,
-        egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop),
-    );
-    ctx.send_viewport_cmd_to(
-        id,
-        egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal),
-    );
-    ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
+/// Bring an already-open secondary window back to the front.
+///
+/// Windows: raise it (focus + a brief always-on-top flick).
+/// Wayland (Linux): an existing surface cannot be raised — winit's
+/// `focus_window` is a no-op there, `set_visible` and un-minimize are
+/// unsupported, and there is no always-on-top. Close it and re-open it next
+/// frame instead: a fresh surface gets activated by the compositor.
+pub(super) fn raise_existing_window(
+    show: &mut bool,
+    reopen: &mut Option<&'static str>,
+    ctx: &egui::Context,
+    key: &str,
+    name: &'static str,
+) {
+    crate::os::ui::window::raise_existing_window(show, reopen, ctx, key, name);
 }
 
 /// Small custom-painted gear button (fonts often lack a usable `⚙` glyph).

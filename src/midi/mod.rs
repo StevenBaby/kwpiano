@@ -160,7 +160,11 @@ impl MidiEngine {
                     self.rescan(None);
                 }
             }
-            Err(e) => self.state_log(&format!("MIDI scan failed: {e}")),
+            Err(e) => {
+                // No MIDI support on this machine (e.g. no ALSA sequencer):
+                // behave as "no device selected" instead of a scan failure.
+                self.state_log(&format!("MIDI input: None (no MIDI support: {e})"));
+            }
         }
     }
 
@@ -292,6 +296,9 @@ fn connect_outcome(
     disabled: bool,
 ) -> ConnectOutcome {
     let out_ports = output::list_output_ports().unwrap_or_default();
+    // No MIDI backend on this system (e.g. an ALSA sequencer-less container):
+    // treat it like "no device present" -> select None silently instead of
+    // surfacing an error chip that can never be resolved by the user.
     let mut input = match MidiInput::new("kwpiano") {
         Ok(i) => i,
         Err(e) => {
@@ -299,10 +306,10 @@ fn connect_outcome(
                 ports: Vec::new(),
                 out_ports,
                 connected: None,
-                input_disabled: disabled,
+                input_disabled: true,
                 conn: None,
-                error: Some(e.to_string()),
-                message: format!("MIDI init failed: {e}"),
+                error: None,
+                message: format!("MIDI input: None (no MIDI support: {e})"),
             };
         }
     };

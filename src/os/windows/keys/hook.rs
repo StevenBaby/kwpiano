@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
-use super::{VK_NUMENTER, VK_RETURN};
+use crate::keys::{VK_NUMENTER, VK_RETURN};
 
 const WH_KEYBOARD_LL: i32 = 13;
 const WM_KEYUP: usize = 0x0101;

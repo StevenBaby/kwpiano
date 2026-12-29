@@ -280,11 +280,10 @@ impl kwp {
                         });
                         ui.separator();
                         ui.label(egui::RichText::new(self.lang.pick("系统音色", "System sounds")).size(10.5).color(pal.dim));
-                        let gs_row = (
-                            "Microsoft GS Wavetable Synth",
-                            egui::Atom::grow(),
-                            "Synth",
-                        );
+                        // crate::ui::gs_display_name() is the Windows port name; on
+                        // other platforms the same GS MIDI output may be any port.
+                        let gs_label = crate::ui::gs_display_name();
+                        let gs_row = (gs_label, egui::Atom::grow(), "Synth");
                         if ui.selectable_label(self.source_gs, gs_row).clicked() {
                             pick_gs = true;
                         }

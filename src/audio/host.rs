@@ -76,48 +76,10 @@ pub(super) fn cpal_host_info(id: HostId, api: &str) -> Option<OutputHostInfo> {
         default_device,
     })
 }
-
-/// Enumerate active render endpoints for the WASAPI exclusive host. Runs on a
-/// short-lived worker thread so COM is initialised in an MTA on that thread.
+/// Enumerate active render endpoints for the WASAPI exclusive host.
+/// (Windows only; other platforms have no such host.)
 pub(super) fn exclusive_host_info() -> Option<OutputHostInfo> {
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = initialize_mta();
-        let mut devices = Vec::new();
-        let mut default_device = None;
-        if let Ok(en) = DeviceEnumerator::new() {
-            if let Ok(def) = en.get_default_device(Direction::Render) {
-                default_device = def.get_id().ok();
-            }
-            if let Ok(col) = en.get_device_collection(Direction::Render) {
-                for d in &col {
-                    let Ok(d) = d else { continue };
-                    if !matches!(d.get_state(), Ok(DeviceState::Active)) {
-                        continue;
-                    }
-                    let (Ok(name), Ok(id)) = (d.get_friendlyname(), d.get_id()) else {
-                        continue;
-                    };
-                    devices.push(OutputDeviceInfo { name, id });
-                }
-            }
-        }
-        let _ = tx.send((devices, default_device));
-    });
-    let (devices, default_device) = rx.recv_timeout(Duration::from_secs(3)).ok()?;
-    log::log(format!(
-        "audio host {API_WASAPI_EX}: {} output device(s)",
-        devices.len()
-    ));
-    if devices.is_empty() {
-        return None;
-    }
-    Some(OutputHostInfo {
-        api: API_WASAPI_EX.to_string(),
-        cpal_id: None,
-        devices,
-        default_device,
-    })
+    crate::os::audio::exclusive::exclusive_host_info()
 }
 
 /// Find the device matching `wanted_id`, else by index, else the host default.
@@ -298,8 +260,13 @@ pub(super) fn prebuild_wasapi_shared(
         .map_err(|e| format!("WASAPI default output config failed: {e}"))?;
     let fmt = supported.sample_format();
     let cfg: StreamConfig = supported.config();
-    let attempts: Vec<(Option<u32>, String)> =
-        vec![(Some(256), "fixed 256".into()), (None, "default".into())];
+    let attempts: Vec<(Option<u32>, String)> = vec![
+        (
+            Some(default_buffer_frames()),
+            format!("fixed {}", default_buffer_frames()),
+        ),
+        (None, "default".into()),
+    ];
     let mut last_err = String::new();
     for (fixed, label) in attempts {
         let mut c = cfg.clone();

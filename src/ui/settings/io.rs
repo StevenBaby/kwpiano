@@ -2,6 +2,7 @@ use super::super::*;
 
 impl kwp {
     pub(super) fn settings_tab_audio(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
+        let s = crate::os::ui::dialog_scale(self.ui_scale);
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-audio")
             .auto_shrink([false, false])
@@ -18,37 +19,60 @@ impl kwp {
                     cur_api.as_str(),
                     crate::audio::API_WASAPI | crate::audio::API_WASAPI_EX
                 );
-                let has_asio = self
-                    .audio
-                    .hosts
-                    .iter()
-                    .any(|h| h.api == crate::audio::API_ASIO);
-                let mut pick_api: Option<&'static str> = None;
+                // Host APIs are whatever cpal enumerated on this machine: WASAPI
+                // + ASIO (background) on Windows, ALSA on Linux. Never hard-code
+                // a Windows-only name — offer what is actually there.
+                let host_apis: Vec<String> = {
+                    let mut v: Vec<String> = self
+                        .audio
+                        .hosts
+                        .iter()
+                        .map(|h| h.api.clone())
+                        .filter(|a| *a != crate::audio::API_ASIO)
+                        .collect();
+                    if self
+                        .audio
+                        .hosts
+                        .iter()
+                        .any(|h| h.api == crate::audio::API_ASIO)
+                    {
+                        v.push(crate::audio::API_ASIO.to_string());
+                    }
+                    v.dedup();
+                    v
+                };
+                let cur_host = self.audio.api().unwrap_or("").to_string();
+                let cur_host_display = if cur_host == crate::audio::API_WASAPI
+                    || cur_host == crate::audio::API_WASAPI_EX
+                {
+                    crate::audio::API_WASAPI.to_string()
+                } else {
+                    cur_host.clone()
+                };
+                let mut pick_api: Option<String> = None;
                 ui.horizontal(|ui| {
                     form_label(ui, self.lang.pick("输出方式", "Output mode"));
                     egui::ComboBox::from_id_salt("settings-audio-api")
                         .width(ui.available_width())
-                        .selected_text(if cur_is_asio { "ASIO" } else { "WASAPI" })
+                        .selected_text(&cur_host_display)
                         .show_ui(ui, |ui| {
-                            if ui.selectable_label(cur_is_wasapi, "WASAPI").clicked() {
-                                pick_api = Some("WASAPI");
-                            }
-                            if has_asio && ui.selectable_label(cur_is_asio, "ASIO").clicked() {
-                                pick_api = Some("ASIO");
+                            for api in &host_apis {
+                                if ui.selectable_label(*api == cur_host_display, api).clicked() {
+                                    pick_api = Some(api.clone());
+                                }
                             }
                         });
                 });
                 if let Some(api) = pick_api {
-                    match api {
-                        "WASAPI" => {
-                            self.audio.switch_wasapi(self.wasapi_exclusive, self.preset);
-                            self.save_audio_choice();
-                        }
-                        "ASIO" => {
-                            self.audio.switch_asio(self.preset);
-                            self.save_audio_choice();
-                        }
-                        _ => {}
+                    if api == crate::audio::API_WASAPI {
+                        self.audio.switch_wasapi(self.wasapi_exclusive, self.preset);
+                        self.save_audio_choice();
+                    } else if api == crate::audio::API_ASIO {
+                        self.audio.switch_asio(self.preset);
+                        self.save_audio_choice();
+                    } else if self.audio.hosts.iter().any(|h| h.api == api) {
+                        self.audio.switch_host(&api, self.preset);
+                        self.save_audio_choice();
                     }
                 }
                 if cur_is_wasapi {
@@ -155,7 +179,7 @@ impl kwp {
                                 self.audio.sample_rate, self.audio.channels, frames, ms
                             ),
                         })
-                        .size(10.5)
+                        .size(10.5 * s)
                         .color(self.pal.dim),
                     );
                 } else if !self.audio.error_text.is_empty() {
@@ -164,7 +188,7 @@ impl kwp {
                             UiLang::Zh => format!("输出失败：{}", self.audio.error_text),
                             UiLang::En => format!("Output failed: {}", self.audio.error_text),
                         })
-                        .size(10.5)
+                        .size(10.5 * s)
                         .color(self.pal.red),
                     );
                 }
@@ -173,6 +197,7 @@ impl kwp {
     }
 
     pub(super) fn settings_tab_midi(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
+        let s = crate::os::ui::dialog_scale(self.ui_scale);
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-midi")
             .auto_shrink([false, false])
@@ -299,7 +324,7 @@ impl kwp {
                             UiLang::Zh => format!("MIDI 输出连接失败：{err}"),
                             UiLang::En => format!("MIDI output failed: {err}"),
                         })
-                        .size(10.5)
+                        .size(10.5 * s)
                         .color(self.pal.red),
                     );
                 }

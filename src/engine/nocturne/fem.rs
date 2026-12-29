@@ -1840,15 +1840,7 @@ fn key(p: &SoundboardParams) -> u64 {
 }
 
 fn cache_dir() -> Option<std::path::PathBuf> {
-    let var = |name: &str| {
-        std::env::var_os(name)
-            .filter(|v| !v.is_empty())
-            .map(std::path::PathBuf::from)
-    };
-    var("XDG_CACHE_HOME")
-        .or_else(|| var("HOME").map(|h| h.join(".cache")))
-        .or_else(|| var("LOCALAPPDATA"))
-        .map(|d| d.join("nocturne").join("boards"))
+    crate::paths::user_cache_dir("nocturne").map(|d| d.join("boards"))
 }
 
 /// The structure's frequencies (Hz) with another mass matrix (−1: consistent,

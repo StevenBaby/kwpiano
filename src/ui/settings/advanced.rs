@@ -25,6 +25,31 @@ impl kwp {
                 }
                 #[cfg(feature = "mcp")]
                 crate::mcp::settings_section_ui(ui, matches!(self.lang, UiLang::Zh), self.pal.dim);
+                ui.add_space(10.0);
+                // Worker thread vs main thread plug-in loading (where the
+                // platform's VST editor host supports both).
+                if crate::os::vst::async_load_option() {
+                    ui.label(egui::RichText::new("VST").strong());
+                    if ui
+                        .checkbox(
+                            &mut self.vst_async_load,
+                            self.lang.pick(
+                                "VST 后台线程加载（重启生效）",
+                                "Load VST on a worker thread (restart to apply)",
+                            ),
+                        )
+                        .on_hover_text(self.lang.pick(
+                            "勾选：加载在后台线程进行，启动更快；取消：在主线程同步加载，启动时会卡一下",
+                            "On: the plug-in loads on a worker thread (faster startup); off: loads synchronously on the main thread (the UI stalls while loading)",
+                        ))
+                        .changed()
+                    {
+                        let on = self.vst_async_load;
+                        crate::config::update(|c| c.vst_async_load = Some(on));
+                        crate::log::log(format!("vst async load: {on} (applies next load)"));
+                    }
+                    ui.add_space(10.0);
+                }
                 ui.label(egui::RichText::new("MIDI").strong());
                 if ui
                     .checkbox(

@@ -191,3 +191,20 @@ fn octave_bounds_fit_88_keys() {
     assert_eq!(OCTAVE_MIN, -3);
     assert_eq!(OCTAVE_MAX, 3);
 }
+
+#[test]
+fn pressed_keys_set_and_clear_one_key() {
+    let p = PressedKeys::new();
+    assert!(!p.is_down(VK_A));
+    p.set(VK_A, true);
+    assert!(p.is_down(VK_A));
+    assert!(!p.is_down(VK_S));
+    p.set(VK_A, false);
+    assert!(!p.is_down(VK_A));
+    // High vk codes (numpad enter synthetic 0xFE) land in the last word.
+    p.set(VK_NUMENTER, true);
+    assert!(p.is_down(VK_NUMENTER));
+    assert!(p.mask()[3] != 0);
+    p.set(VK_NUMENTER, false);
+    assert_eq!(p.mask(), [0u64; 4]);
+}

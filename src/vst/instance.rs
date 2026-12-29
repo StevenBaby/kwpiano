@@ -1,4 +1,4 @@
-use super::*;
+﻿use super::*;
 
 // ----- VST3 instance -----
 
@@ -98,6 +98,19 @@ impl VstInstance {
         Ok(win)
     }
 
+    /// Linux: drive the editor's IRunLoop timers/fd events. VSTGUI (JUCE)
+    /// editors only paint and respond while this runs 鈥?must be called on
+    /// the UI thread every frame while an editor is open.
+    pub(super) fn service_run_loop(&self) -> bool {
+        if crate::os::vst::editor_runs_on_ui_thread()
+            && let Some(link) = &self.control
+        {
+            link.service_run_loop();
+            return true;
+        }
+        false
+    }
+
     pub fn service_control(&self) -> bool {
         if let Some(link) = &self.control {
             let dirty = link.take_dirty();
@@ -168,79 +181,11 @@ impl VstInstance {
     }
 }
 
-/// vst3-host creates its Win32 window with a class that has no icons; give the
-/// new editor window the same application icon as the rest of kwpiano.
-#[cfg(windows)]
+/// vst3-host creates its editor window with a class that has no icons; give
+/// the new window the same application icon as the rest of kwpiano.
 fn set_vst3_window_icon(plugin_name: &str) {
-    use std::ffi::c_void;
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn FindWindowExW(
-            parent: *mut c_void,
-            after: *mut c_void,
-            class: *const u16,
-            title: *const u16,
-        ) -> *mut c_void;
-        fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
-        fn SendMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
-        fn LoadIconW(hinst: *mut c_void, name: *const u16) -> *mut c_void;
-        fn LoadImageW(
-            hinst: *mut c_void,
-            name: *const u16,
-            kind: u32,
-            cx: i32,
-            cy: i32,
-            flags: u32,
-        ) -> *mut c_void;
-        fn GetSystemMetrics(index: i32) -> i32;
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
-        fn GetCurrentProcessId() -> u32;
-    }
-    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(std::iter::once(0)).collect() };
-    let class = wide("VST3PluginWindow");
-    let title = wide(&format!("{plugin_name} - VST3"));
-    unsafe {
-        let hinst = GetModuleHandleW(std::ptr::null());
-        let mut big = LoadIconW(hinst, 1usize as *const u16);
-        if big.is_null() {
-            big = LoadIconW(std::ptr::null_mut(), 32512usize as *const u16); // IDI_APPLICATION
-        }
-        let mut small = LoadImageW(
-            hinst,
-            1usize as *const u16,
-            1,                    // IMAGE_ICON
-            GetSystemMetrics(49), // SM_CXSMICON
-            GetSystemMetrics(50), // SM_CYSMICON
-            0,
-        );
-        if small.is_null() {
-            small = big;
-        }
-        let our_pid = GetCurrentProcessId();
-        let mut after: *mut c_void = std::ptr::null_mut();
-        loop {
-            let hwnd = FindWindowExW(std::ptr::null_mut(), after, class.as_ptr(), title.as_ptr());
-            if hwnd.is_null() {
-                break;
-            }
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            if pid == our_pid {
-                // WM_SETICON: ICON_BIG = 1, ICON_SMALL = 0
-                SendMessageW(hwnd, 0x0080, 1, big as isize);
-                SendMessageW(hwnd, 0x0080, 0, small as isize);
-                break;
-            }
-            after = hwnd;
-        }
-    }
+    crate::os::vst::set_vst3_window_icon(plugin_name);
 }
-
-#[cfg(not(windows))]
-fn set_vst3_window_icon(_plugin_name: &str) {}
 
 pub(super) fn vst3_event_from_midi3(b: Midi3) -> Option<MidiEvent> {
     let channel = MidiChannel::Ch1;

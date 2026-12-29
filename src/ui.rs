@@ -1,9 +1,10 @@
 //! kwpiano UI: a fast egui/glow dashboard with a full 88-key stage piano.
 //!
-//! Layout (top → bottom): header, the "now playing" info card, the FreePiano-style
+//! Layout (top 鈫?bottom): header, the "now playing" info card, the FreePiano-style
 //! computer-keyboard layout and the 88-key piano keyboard.
 
 mod app;
+mod app_ptr;
 mod export_ui;
 mod footer;
 mod header;
@@ -28,11 +29,11 @@ mod state;
 mod tests;
 mod theme;
 mod transport;
-mod tray;
 mod vst_host;
 mod vst_ui;
 mod widgets;
-mod win_beep;
+
+pub(crate) use crate::os::ui::{tray, win_beep};
 
 use keyboard::*;
 use keyspec::*;
@@ -69,12 +70,19 @@ use crate::synth::{
 };
 use crate::vst::{VstEntry, VstHandle, VstKind};
 
+/// Display name for the GS Wavetable sound source. "Microsoft GS Wavetable
+/// Synth" is the Windows MIDI port name; elsewhere use the generic form.
+pub(crate) fn gs_display_name() -> &'static str {
+    crate::os::about::gs_display_name()
+}
+
 const BASE_W: f32 = 1240.0;
+#[allow(dead_code)]
 const BASE_H: f32 = 560.0;
 const STAGE_H: f32 = 108.0;
 /// Fixed base height of the 88-key piano card at the bottom.
 const PIANO_H: f32 = 200.0;
-/// Status footer under the keyboards: Key = C · Velocity = L / R · Octave = L / R.
+/// Status footer under the keyboards: Key = C 路 Velocity = L / R 路 Octave = L / R.
 const FOOTER_H: f32 = 22.0;
 
 /// Canonical height the FreePiano layout card gets when the window auto-fits.
@@ -213,7 +221,7 @@ pub struct kwp {
     mouse_sustain: bool,
     /// Notes currently triggered through probe keyboard actions (vk -> note/channel).
     probe_key_notes: std::collections::HashMap<u16, (u8, i8)>,
-    /// Keycap clicked / dragged with the mouse (vk) – highlighted per key.
+    /// Keycap clicked / dragged with the mouse (vk) 鈥?highlighted per key.
     mouse_layout_vk: Option<u16>,
     /// Per-vk glow for the on-screen computer keyboard (only pressed keys).
     key_heat: [f32; 256],
@@ -221,7 +229,7 @@ pub struct kwp {
     label_style: KeyLabelStyle,
     /// Open footer popup (Key / Velocity / Octave), if any.
     footer_menu: Option<FooterMenu>,
-    /// Velocity slider is being dragged → save once the pointer is released.
+    /// Velocity slider is being dragged 鈫?save once the pointer is released.
     footer_dirty: bool,
     kbd: KeyboardEngine,
     keymaps: Vec<KeyMap>,
@@ -300,6 +308,11 @@ pub struct kwp {
     last_tick: Instant,
     last_input: Instant,
     ui_scale: f32,
+    /// Wayland: a window cannot be raised, so a click on an already-open
+    /// window closes it and this asks the next frame to re-open it (a fresh
+    /// surface is activated by the compositor).
+    reopen_window: Option<&'static str>,
+    ui_last_win: Option<(f32, f32)>,
     started: Instant,
     first_frame: bool,
     first_paint_logged: bool,
@@ -323,6 +336,8 @@ pub struct kwp {
     log_midi_in: bool,
     log_midi_out: bool,
     context_menu_terminal: bool,
+    /// Linux: load VST on a worker thread (default true).
+    vst_async_load: bool,
     sustain_off_seq_seen: u32,
     sustain_flash_until: Option<Instant>,
     tray_ready: bool,
@@ -336,13 +351,14 @@ pub struct kwp {
     message: Option<String>,
 }
 
-/// Enumerate DX12 adapters via wgpu: (name, is_discrete).
+/// Enumerate wgpu adapters (DX12 on Windows, Vulkan/GL on Linux):
+/// (name, is_discrete).
 pub(crate) fn enumerate_gpu_adapters() -> Vec<(String, bool)> {
     let setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     let mut desc = setup.instance_descriptor;
-    desc.backends = eframe::wgpu::Backends::DX12;
+    desc.backends = crate::WGPU_BACKENDS;
     let instance = eframe::wgpu::Instance::new(desc);
-    let adapters = pollster::block_on(instance.enumerate_adapters(eframe::wgpu::Backends::DX12));
+    let adapters = pollster::block_on(instance.enumerate_adapters(crate::WGPU_BACKENDS));
     let mut out: Vec<(String, bool)> = Vec::new();
     for a in adapters {
         let info = a.get_info();
@@ -586,7 +602,7 @@ impl kwp {
             .cloned()
             .unwrap_or_else(keymap::kwpiano_map);
         crate::log::log(format!(
-            "ui: bundled keymaps={} · selected={} ({} keys)",
+            "ui: bundled keymaps={} 路 selected={} ({} keys)",
             keymaps.len(),
             keymap.name,
             keymap.notes.len()
@@ -704,7 +720,7 @@ impl kwp {
         }
         shared.set_sustain_lock(sustain0);
         crate::log::log(format!(
-            "ui: engines ready (preset={} · volume={:.2} · reverb={:.2} · a4={:.1}Hz · temperament={} · theme={} · lang={} · qwerty={} · gs={} · vst_autoload={})",
+            "ui: engines ready (preset={} 路 volume={:.2} 路 reverb={:.2} 路 a4={:.1}Hz 路 temperament={} 路 theme={} 路 lang={} 路 qwerty={} 路 gs={} 路 vst_autoload={})",
             preset_name(preset, UiLang::En),
             volume,
             reverb,
@@ -935,6 +951,8 @@ impl kwp {
             last_tick: Instant::now(),
             last_input: Instant::now() - Duration::from_secs(1),
             ui_scale: 1.0,
+            reopen_window: None,
+            ui_last_win: None,
             started,
             first_frame: false,
             first_paint_logged: false,
@@ -960,6 +978,7 @@ impl kwp {
             log_midi_in: cfg.log_midi_in.unwrap_or(false),
             log_midi_out: cfg.log_midi_out.unwrap_or(false),
             context_menu_terminal: cfg.context_menu_terminal.unwrap_or(false),
+            vst_async_load: cfg.vst_async_load.unwrap_or(true),
             sustain_off_seq_seen: 0,
             sustain_flash_until: None,
             tray_ready: false,
@@ -973,7 +992,7 @@ impl kwp {
             message: None,
         };
         crate::log::log(format!(
-            "preset: {} · volume: {:.2} · key: {} · octaves L/R: {:+}/{:+} · velocities L/R: {}/{}",
+            "preset: {} 路 volume: {:.2} 路 key: {} 路 octaves L/R: {:+}/{:+} 路 velocities L/R: {}/{}",
             preset_name(preset, UiLang::En),
             volume,
             key_name(app.kbd.key_sig()),
@@ -983,11 +1002,11 @@ impl kwp {
             app.kbd.velocity(1)
         ));
         crate::log::log(format!(
-            "keymap: {} ({} keys) · sound source: {}",
+            "keymap: {} ({} keys) 路 sound source: {}",
             app.keymap.name,
             app.keymap.notes.len(),
             if app.source_gs {
-                "Microsoft GS Wavetable Synth"
+                "GS Wavetable Synth"
             } else if app.source_vst {
                 "VST"
             } else {

@@ -322,8 +322,20 @@ impl Synth {
                         .unwrap_or_else(|| crate::engine::nocturne::presets::concert_grand_model());
                     let (tx, rx) = std::sync::mpsc::channel();
                     let sr = self.sr as u32;
+                    let shared_for_warmup = self.shared.clone();
                     std::thread::spawn(move || {
-                        let e = crate::engine::nocturne::NocturneHost::new(sr, model);
+                        let mut e = crate::engine::nocturne::NocturneHost::new(sr, model);
+                        // Warm-up render on this background thread: the first
+                        // block after a build costs ~250 ms (lazy init /
+                        // allocation / first-touch faults). Do it here so the
+                        // audio thread never eats that stall.
+                        let t0 = std::time::Instant::now();
+                        let mut warm = vec![0.0f32; 4096 * 2];
+                        e.render(&mut warm, &shared_for_warmup);
+                        crate::log::log(format!(
+                            "Nocturne engine: warm-up render {:.0} ms",
+                            t0.elapsed().as_secs_f32() * 1000.0
+                        ));
                         let _ = tx.send(Box::new(e));
                     });
                     self.nocturne_rx = Some(rx);

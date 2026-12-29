@@ -42,6 +42,7 @@ impl kwp {
     }
 
     pub(super) fn settings_tab_engine(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
+        let s = crate::os::ui::dialog_scale(self.ui_scale);
         let dim = self.pal.dim;
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-engine")
@@ -94,7 +95,7 @@ impl kwp {
                         "作用于内置引擎 Prelude 与 Nocturne；A4 保持所选频率不变，其余音按律制调整。",
                         "Applies to the built-in Prelude and Nocturne engines; A4 stays at the selected frequency and the other notes follow the temperament.",
                     ))
-                    .size(10.5)
+                    .size(10.5 * s)
                     .color(dim),
                 );
                 ui.add_space(10.0);
@@ -108,7 +109,7 @@ impl kwp {
                         const BOX_W: f32 = 86.0;
                         const GAP: f32 = 6.0;
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        ui.label(egui::RichText::new("A4 =").size(12.5));
+                        ui.label(egui::RichText::new("A4 =").size(12.5 * s));
                         ui.add_space(GAP);
                         let slider_w = (ui.available_width() - BOX_W - GAP).max(120.0);
                         ui.spacing_mut().slider_width = slider_w;
@@ -181,7 +182,7 @@ impl kwp {
                         "修改后新弹奏的音符生效；Nocturne 会在后台重建引擎，期间可能有短暂静音。",
                         "New notes use the new tuning immediately; Nocturne rebuilds its engine in the background and may be briefly silent.",
                     ))
-                    .size(10.5)
+                    .size(10.5 * s)
                     .color(dim),
                 );
             });

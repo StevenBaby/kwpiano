@@ -1,29 +1,26 @@
-use super::*;
+﻿//! Windows computer-keyboard polling thread (Win32 `GetAsyncKeyState`).
+//!
+//! Polls the physical keyboard on a dedicated 1 ms thread and turns key
+//! edges into synth events through the active keymap. Enter states come from
+//! the low-level keyboard hook so main Enter and numpad Enter stay distinct.
 
-/// Default no-op for non-Windows targets (the app only ships on Windows).
-#[cfg(not(windows))]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn run(
-    _shared: Arc<SynthShared>,
-    _ctx: egui::Context,
-    _state: Arc<PlayState>,
-    _enabled: Arc<AtomicBool>,
-    _background_play: Arc<AtomicBool>,
-    _block_system_hotkeys: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-    _pressed: Arc<PressedKeys>,
-    _tx: Sender<KeyAction>,
-    _keymap: KeyMap,
-    _map_rx: Receiver<KeyMap>,
-) {
-    while !stop.load(Ordering::Relaxed) {
-        thread::sleep(Duration::from_millis(10));
-    }
-}
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc::Receiver, mpsc::Sender};
+use std::thread;
+use std::time::{Duration, Instant};
 
-#[cfg(windows)]
+use eframe::egui;
+
+use crate::keymap::{FuncKind, KeyMap};
+use crate::keys::{
+    KeyAction, PlayState, PressedKeys, Tables, VK_LCONTROL, VK_LMENU, VK_RCONTROL, VK_RMENU,
+};
+use crate::os::keys::{hook, raw_input, win};
+use crate::synth::{NOTE_MAX, NOTE_MIN, SynthMsg, SynthShared};
+use win::{app_is_foreground, key_down, timeBeginPeriod};
+
 #[allow(clippy::too_many_arguments)]
-pub(super) fn run(
+pub(crate) fn run(
     shared: Arc<SynthShared>,
     ctx: egui::Context,
     state: Arc<PlayState>,
@@ -36,8 +33,6 @@ pub(super) fn run(
     mut keymap: KeyMap,
     map_rx: Receiver<KeyMap>,
 ) {
-    use win::*;
-
     // 1 ms Sleep granularity for this process + Pro Audio scheduling class.
     unsafe {
         timeBeginPeriod(1);
@@ -54,7 +49,7 @@ pub(super) fn run(
     let mut tables = Tables::build(&keymap);
     let mut down_state: Vec<bool> = vec![false; tables.watch.len()];
 
-    let pid = unsafe { GetCurrentProcessId() };
+    let pid = unsafe { win::GetCurrentProcessId() };
     let mut held: Vec<(u16, u8, i8)> = Vec::with_capacity(16); // (vk, sounding note, input channel)
     let mut note_refs = [0u16; 128]; // several keys can share one note
     let mut sustain_held = false;
@@ -123,7 +118,7 @@ pub(super) fn run(
         let active =
             (fg || bg_play) && enabled.load(Ordering::Relaxed) && !crate::song::input_locked();
         // Foreground: block system shortcut combinations (Win, Alt+Tab,
-        // Ctrl+Esc, Alt+F4, …) while normal keys still reach the app.
+        // Ctrl+Esc, Alt+F4, 鈥? while normal keys still reach the app.
         // Background: block only the Windows keys globally while the setting
         // stays on so the Start menu cannot open or steal focus.
         let block_setting = block_system_hotkeys.load(Ordering::Relaxed);
@@ -147,7 +142,7 @@ pub(super) fn run(
             sustain_held = false;
         }
 
-        // Ctrl / Alt held → leave the keys alone (Ctrl+, opens settings etc.).
+        // Ctrl / Alt held 鈫?leave the keys alone (Ctrl+, opens settings etc.).
         let blocked = key_down(VK_LCONTROL)
             || key_down(VK_RCONTROL)
             || key_down(0x12) // VK_MENU (generic Alt)
@@ -387,7 +382,6 @@ pub(super) fn run(
 }
 
 /// Send NoteOff for every note held by the keyboard thread (reference counted).
-#[cfg(windows)]
 fn release_all(shared: &SynthShared, held: &mut Vec<(u16, u8, i8)>, note_refs: &mut [u16; 128]) {
     for (_, n, ch) in held.drain(..) {
         crate::synth::channel_notes::note_off(ch, n);

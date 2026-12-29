@@ -8,7 +8,6 @@
 //! removes the random beeps while keeping Ctrl+, shortcuts and AltGr (Ctrl+Alt)
 //! text input working; Alt+F4 is still passed through to winit.
 
-#[cfg(windows)]
 mod imp {
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicIsize, Ordering};
@@ -38,7 +37,7 @@ mod imp {
     const VK_F10: usize = 0x79;
 
     unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-        if crate::ui::tray::handle_message(hwnd, msg, wp, lp) {
+        if crate::os::ui::tray::handle_message(hwnd, msg, wp, lp) {
             return 0;
         }
         let ctrl = (unsafe { GetKeyState(VK_CONTROL) } as u16 & 0x8000) != 0;
@@ -91,10 +90,6 @@ mod imp {
     }
 }
 
-#[cfg(windows)]
-pub(super) fn install(window: &winit::window::Window) {
+pub fn install(window: &winit::window::Window) {
     imp::install(window);
 }
-
-#[cfg(not(windows))]
-pub(super) fn install(_window: &winit::window::Window) {}

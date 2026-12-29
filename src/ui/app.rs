@@ -1,5 +1,4 @@
 use super::*;
-use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
 
 impl eframe::App for kwp {
     /// Clear every frame with the current theme background instead of eframe's
@@ -74,10 +73,8 @@ impl eframe::App for kwp {
             self.force_exit = false;
             if let Some(win) = frame.winit_window() {
                 win.set_visible(true);
-                if let Ok(handle) = win.window_handle()
-                    && let RawWindowHandle::Win32(h) = handle.as_raw()
-                {
-                    tray::restore_window_placement(h.hwnd.get() as isize);
+                if let Some(hwnd) = crate::os::window::native_window_handle(win) {
+                    tray::restore_window_placement(hwnd);
                 }
                 win.focus_window();
             }
@@ -96,6 +93,24 @@ impl eframe::App for kwp {
             }
             crate::log::log("tray: restoring main window");
             ctx.request_repaint();
+        }
+        // Secondary windows are deferred viewports with their own pass. On
+        // Wayland a maximized/uncovered child does not always get a frame
+        // callback for the resize, so nothing requests its repaint and it stays
+        // black until something else wakes it. Ask egui to repaint each open
+        // child from here (logic runs on every pass, even when the main window
+        // is covered and App::ui is skipped).
+        for (open, key) in [
+            (self.show_settings, "kwpiano-settings"),
+            (self.show_log, "kwpiano-log"),
+            (self.show_vst, "kwpiano-vst"),
+            (self.show_prelude, "Prelude"),
+            (self.show_nocturne, "Nocturne"),
+            (self.export_dialog.is_some(), "kwpiano-export-dialog"),
+        ] {
+            if open {
+                ctx.request_repaint_of(egui::ViewportId::from_hash_of(key));
+            }
         }
         if tray::take_exit_request() {
             self.force_exit = true;
@@ -118,6 +133,19 @@ impl eframe::App for kwp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        crate::ui::app_ptr::set_app_ptr(self as *mut Self);
+        // Wayland: re-open a window that was closed one frame ago to "raise" it
+        // (see open_settings_window / raise_viewport).
+        if let Some(w) = self.reopen_window.take() {
+            match w {
+                "settings" => self.show_settings = true,
+                "log" => self.show_log = true,
+                "vst" => self.show_vst = true,
+                "prelude" => self.show_prelude = true,
+                "nocturne" => self.show_nocturne = true,
+                _ => {}
+            }
+        }
         self.keymap_edit_context_opened = false;
         if self.shutting_down {
             return;
@@ -131,10 +159,8 @@ impl eframe::App for kwp {
         if !self.tray_ready {
             tray::set_language(self.lang == UiLang::Zh);
             if let Some(win) = frame.winit_window() {
-                if let Ok(handle) = win.window_handle()
-                    && let RawWindowHandle::Win32(h) = handle.as_raw()
-                {
-                    tray::install(h.hwnd.get() as isize, ui.ctx().clone(), self.show_tray_icon);
+                if let Some(hwnd) = crate::os::window::native_window_handle(win) {
+                    tray::install(hwnd, ui.ctx().clone(), self.show_tray_icon);
                     self.tray_ready = true;
                 }
             }
@@ -261,6 +287,12 @@ impl eframe::App for kwp {
             }
         }
 
+        // Linux: there is no keyboard polling thread — feed egui key events
+        // into the keymap on the UI thread right here (no-op on Windows).
+        if self.offline_video.is_none() {
+            self.kbd.poll_linux(&ctx, &self.shared);
+        }
+
         // Computer keyboard: actions from the polling thread (note events go
         // straight into the synth queue there).
         while let Some(action) = self.kbd.poll() {
@@ -370,17 +402,32 @@ impl eframe::App for kwp {
         }
 
         // Scale type, spacing and heights with the window.
+        // `ViewportInfo::inner_rect` is None on some platforms (Wayland): fall
+        // back to the visible viewport rect so the scale is still derived from
+        // the real window width instead of BASE_W (which made every widget
+        // stay at s=1.0 — tiny — on a 2560px window at 100% scaling).
         let (win_w, win_h) = ctx.input(|i| {
             i.viewport()
                 .inner_rect
                 .map(|r| (r.width(), r.height()))
-                .unwrap_or((BASE_W, BASE_H))
+                .filter(|(w, h)| *w > 0.0 && *h > 0.0)
+                .unwrap_or_else(|| {
+                    let r = i.viewport_rect();
+                    (r.width(), r.height())
+                })
         });
         let _ = win_h;
         // Scale follows the window width so auto-fitting the height for the two
         // optional panels (layout / piano) never feeds back into the text scale.
         let s = (win_w / BASE_W).clamp(0.72, 2.6);
         self.ui_scale = s;
+        if self.perf_log && (self.ui_last_win != Some((win_w, win_h))) {
+            self.ui_last_win = Some((win_w, win_h));
+            crate::log::log(format!(
+                "ui: window {win_w:.0}x{win_h:.0} (logical) -> scale {s:.3} (content needs {:.0})",
+                750.0 * s
+            ));
+        }
 
         // Theme cross-fade: t = 0 dark, 1 light.
         let theme_t = ctx.animate_value_with_time(
@@ -630,7 +677,7 @@ impl eframe::App for kwp {
                         .size(10.5)
                         .color(dim_col),
                 );
-                let gs_row = ("Microsoft GS Wavetable Synth", egui::Atom::grow(), "Synth");
+                let gs_row = (crate::ui::gs_display_name(), egui::Atom::grow(), "Synth");
                 if ui.selectable_label(self.source_gs, gs_row).clicked() {
                     pick_gs = true;
                 }
@@ -837,11 +884,10 @@ impl eframe::App for kwp {
             if self.context_menu_terminal {
                 ui.separator();
                 if ui.button(self.lang.pick("终端", "Terminal")).clicked() {
-                    if self.show_log {
-                        self.show_log = false;
-                    } else {
-                        self.open_log_window(ui.ctx());
-                    }
+                    // Always open / raise (like Settings). The old toggle hid
+                    // an open Terminal on the first click, so "show Terminal"
+                    // appeared to need two clicks once it had been opened.
+                    self.open_log_window(ui.ctx());
                     ui.close();
                 }
             }
@@ -951,10 +997,8 @@ impl kwp {
     /// fast shutdown and for hiding to the system tray).
     fn hide_all_windows(&self, ctx: &egui::Context, frame: &eframe::Frame) {
         if let Some(win) = frame.winit_window() {
-            if let Ok(handle) = win.window_handle()
-                && let RawWindowHandle::Win32(h) = handle.as_raw()
-            {
-                tray::remember_window(h.hwnd.get() as isize);
+            if let Some(hwnd) = crate::os::window::native_window_handle(win) {
+                tray::remember_window(hwnd);
             }
             win.set_visible(false);
         } else {

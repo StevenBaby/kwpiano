@@ -6,12 +6,7 @@ use std::sync::atomic::Ordering;
 
 pub(super) fn ffmpeg_cmd(ffmpeg: &Path) -> Command {
     let mut cmd = Command::new(ffmpeg);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    crate::os::process::hide_console(&mut cmd);
     cmd
 }
 
@@ -27,19 +22,14 @@ pub(super) fn find_ffmpeg() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        for name in ["ffmpeg.exe", "ffmpeg"] {
+        for name in crate::os::process::ffmpeg_exe_names() {
             let p = dir.join(name);
             if p.is_file() {
                 return Some(p);
             }
         }
     }
-    for cand in [
-        r"D:\Program Files\ffmpeg\bin\ffmpeg.exe",
-        r"C:\Program Files\ffmpeg\bin\ffmpeg.exe",
-        r"C:\ffmpeg\bin\ffmpeg.exe",
-    ] {
-        let p = PathBuf::from(cand);
+    for p in crate::os::process::ffmpeg_system_paths() {
         if p.is_file() {
             return Some(p);
         }

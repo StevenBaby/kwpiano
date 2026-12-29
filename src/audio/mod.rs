@@ -8,20 +8,24 @@
 //! path falls back to the device default (or a fallback error message) if
 //! refused.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, FromSample, HostId, SampleFormat, SizedSample, StreamConfig};
-use wasapi::{
-    AudioClient, AudioRenderClient, DeviceEnumerator, DeviceState, Direction,
-    Handle as WasapiEvent, SampleType, StreamMode, WasapiError, WaveFormat, initialize_mta,
-};
+use cpal::{BufferSize, HostId, StreamConfig};
 
 use crate::log;
-use crate::synth::{CHUNK_FRAMES, Preset, Synth, SynthShared};
+use crate::synth::{Preset, SynthShared};
+
+/// Default fixed output buffer (frames) for cpal-backed hosts.
+///
+/// Windows shared-mode WASAPI is happy with 256 frames (5.3 ms at 48 kHz).
+/// On Linux the audio goes ALSA -> PulseAudio/PipeWire -> (RDP audio), and a
+/// 5 ms buffer underruns constantly — use 2048 frames there.
+pub(crate) fn default_buffer_frames() -> u32 {
+    crate::os::audio::default_buffer_frames()
+}
 
 /// Config key / api name for cpal's WASAPI (shared mode) host.
 pub const API_WASAPI: &str = "WASAPI";
@@ -46,7 +50,7 @@ pub struct OutputDeviceInfo {
 pub struct OutputHostInfo {
     pub api: String,
     /// cpal host id for cpal-backed APIs; `None` for WASAPI exclusive.
-    cpal_id: Option<HostId>,
+    pub cpal_id: Option<HostId>,
     pub devices: Vec<OutputDeviceInfo>,
     pub default_device: Option<String>,
 }
@@ -86,7 +90,7 @@ pub struct AudioEngine {
     /// Why the last start attempt failed (shown in the settings window).
     pub error_text: String,
     error: Arc<Mutex<Option<String>>>,
-    stream: Option<OutputStream>,
+    stream: Option<Box<dyn Send>>,
     /// Background ASIO enumeration: (host info, elapsed ms).
     asio_rx: Option<mpsc::Receiver<(Option<OutputHostInfo>, f64)>>,
     /// Saved API/device not available yet (async ASIO host).
@@ -103,29 +107,71 @@ pub struct AudioEngine {
     initialized: bool,
 }
 
-#[allow(dead_code)]
-enum OutputStream {
-    Cpal(cpal::Stream),
-    Exclusive(ExclusiveHandle),
-}
+impl AudioEngine {
+    /// The shared error slot filled by stream callbacks (used by os backends).
+    pub(crate) fn error_slot(&self) -> Arc<Mutex<Option<String>>> {
+        self.error.clone()
+    }
 
-struct ExclusiveHandle {
-    stop: Arc<AtomicBool>,
-    join: Option<JoinHandle<()>>,
-}
-
-impl ExclusiveHandle {
-    fn stop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(j) = self.join.take() {
-            let _ = j.join();
-        }
+    /// Replace the active output stream. The previous one is dropped here.
+    pub(crate) fn replace_stream(&mut self, stream: Box<dyn Send>) {
+        self.stream = Some(stream);
     }
 }
 
-impl Drop for ExclusiveHandle {
-    fn drop(&mut self) {
-        self.stop();
+/// Platform output backend: one object per API that can produce a stream.
+///
+/// Everything platform-specific (WASAPI exclusive on Windows, ASIO, ALSA /
+/// PulseAudio through cpal) is hidden behind this trait; `AudioEngine::start`
+/// only asks a backend to open a device and never names a Windows API itself.
+pub(crate) trait OutputBackend {
+    /// Build and start the output stream for `device`, filling in the
+    /// engine's `sample_rate` / `channels` / `device_name` / `buffer_frames` /
+    /// `stream` on success. Returns an error message on failure.
+    fn start(
+        &self,
+        engine: &mut AudioEngine,
+        preset: Preset,
+        device: &OutputDeviceInfo,
+    ) -> Result<(), String>;
+}
+
+/// The cpal-backed backend (WASAPI shared, ASIO, ALSA, …): always available.
+pub(crate) struct CpalBackend;
+
+impl OutputBackend for CpalBackend {
+    fn start(
+        &self,
+        engine: &mut AudioEngine,
+        preset: Preset,
+        device: &OutputDeviceInfo,
+    ) -> Result<(), String> {
+        let api = engine.api().unwrap_or_default().to_string();
+        let cpal_id = engine
+            .hosts
+            .get(engine.host_idx)
+            .and_then(|h| h.cpal_id)
+            .ok_or_else(|| format!("{api}: no cpal backend available"))?;
+        let is_asio = api == API_ASIO;
+        let host = cpal::host_from_id(cpal_id).map_err(|e| {
+            engine.device_name = device.name.clone();
+            log::log(format!("audio host {api} unavailable: {e}"));
+            format!("Cannot open audio system {api}: {e}")
+        })?;
+        engine.start_cpal(preset, device, &host, &api, is_asio)
+    }
+}
+
+impl AudioEngine {
+    /// Backend for a host API name, or `None` when the API is unavailable on
+    /// this platform.
+    fn backend_for(&self, api: &str) -> Option<&'static dyn OutputBackend> {
+        if api == API_WASAPI_EX {
+            return crate::os::audio::exclusive::exclusive_backend();
+        }
+        static CPAL: CpalBackend = CpalBackend;
+        let _ = api;
+        Some(&CPAL)
     }
 }
 
@@ -200,6 +246,8 @@ impl AudioEngine {
             engine.pending_host = Some(API_ASIO.to_string());
             engine.pending_device = Some(dev);
         }
+        // On non-Windows the default cpal host (ALSA / PulseAudio / …) is used
+        // instead of WASAPI, so the shared-mode prebuild is Windows-only.
         let wasapi_wanted = match saved_host.as_deref() {
             None => Some(saved_device.clone()),
             Some(h) if h.eq_ignore_ascii_case(API_WASAPI) => Some(saved_device.clone()),
@@ -367,6 +415,26 @@ impl AudioEngine {
         self.start(preset);
     }
 
+    /// Switch to the host whose API name is `api` (first matching host), using
+    /// its default output device. Generic counterpart of `switch_wasapi` /
+    /// `switch_asio` — used by the settings UI for cpal hosts such as ALSA.
+    pub fn switch_host(&mut self, api: &str, preset: Preset) {
+        let Some(idx) = self.hosts.iter().position(|h| h.api == api) else {
+            return;
+        };
+        if idx == self.host_idx {
+            return;
+        }
+        self.host_idx = idx;
+        let h = &self.hosts[idx];
+        self.dev_idx = h
+            .default_device
+            .as_deref()
+            .and_then(|d| h.devices.iter().position(|x| x.id == d))
+            .unwrap_or(0);
+        self.start(preset);
+    }
+
     /// Switch to the ASIO host (default ASIO driver).
     pub fn switch_asio(&mut self, preset: Preset) {
         let Some(idx) = self.hosts.iter().position(|h| h.api == API_ASIO) else {
@@ -426,7 +494,7 @@ impl AudioEngine {
         self.channels = ready.channels;
         self.device_name = ready.device_name.clone();
         self.buffer_frames = ready.frames;
-        self.stream = Some(OutputStream::Cpal(ready.stream));
+        self.stream = Some(Box::new(ready.stream));
         self.running = true;
         self.hosts = ready.hosts;
         self.host_idx = ready.host_idx;
@@ -603,7 +671,7 @@ impl AudioEngine {
         self.channels = ready.channels;
         self.device_name = ready.device_name.clone();
         self.buffer_frames = ready.frames;
-        self.stream = Some(OutputStream::Cpal(ready.stream));
+        self.stream = Some(Box::new(ready.stream));
         self.running = true;
         self.hosts.retain(|h| h.api != API_ASIO);
         let asio_id = cpal::available_hosts()
@@ -692,7 +760,6 @@ impl AudioEngine {
             return;
         };
         let api = info.api.clone();
-        let cpal_id = info.cpal_id;
         let wanted_id = info.devices.get(self.dev_idx).map(|d| d.id.clone());
         let fallback_name = info
             .devices
@@ -700,31 +767,48 @@ impl AudioEngine {
             .map(|d| d.name.clone())
             .unwrap_or_default();
 
-        if api == API_WASAPI_EX {
-            self.start_exclusive(preset, wanted_id.as_deref(), &fallback_name);
+        // Pick the backend for this API. Everything platform-specific lives
+        // behind the trait; this function never names a Windows API.
+        if let Some(device) = info.devices.get(self.dev_idx).cloned()
+            && api == API_WASAPI_EX
+        {
+            let backend = match self.backend_for(&api) {
+                Some(b) => b,
+                None => {
+                    self.error_text = format!("{api} is unavailable on this platform");
+                    return;
+                }
+            };
+            if let Err(e) = backend.start(self, preset, &device) {
+                self.error_text = e;
+            }
             return;
         }
+        let _ = (&fallback_name, &wanted_id);
+        let device = OutputDeviceInfo {
+            name: fallback_name.clone(),
+            id: wanted_id.clone().unwrap_or_default(),
+        };
+        if let Err(e) = CpalBackend.start(self, preset, &device) {
+            self.error_text = e;
+        }
+    }
 
-        let Some(cpal_id) = cpal_id else {
-            self.device_name = fallback_name;
-            self.error_text = format!("{api}: no cpal backend available");
-            return;
-        };
-        let is_asio = api == API_ASIO;
-        let host = match cpal::host_from_id(cpal_id) {
-            Ok(h) => h,
-            Err(e) => {
-                self.error_text = format!("Cannot open audio system {api}: {e}");
-                self.device_name = fallback_name;
-                log::log(format!("audio host {api} unavailable: {e}"));
-                return;
-            }
-        };
-        let Some(device) = resolve_device(&host, wanted_id.as_deref(), self.dev_idx) else {
-            self.error_text = format!("No output devices available for {api}");
-            self.device_name = fallback_name;
+    /// Build and start a cpal-backed stream (WASAPI shared / ASIO / ALSA / …).
+    fn start_cpal(
+        &mut self,
+        preset: Preset,
+        device_info: &OutputDeviceInfo,
+        host: &cpal::Host,
+        api: &str,
+        is_asio: bool,
+    ) -> Result<(), String> {
+        let Some(device) = resolve_device(host, self.device_id_of(device_info), self.dev_idx)
+        else {
+            let msg = format!("No output devices available for {api}");
+            self.device_name = device_info.name.clone();
             log::log(format!("audio output failed: no device for host {api}"));
-            return;
+            return Err(msg);
         };
         let name = device
             .description()
@@ -734,9 +818,8 @@ impl AudioEngine {
             Ok(c) => c,
             Err(e) => {
                 self.device_name = name.clone();
-                self.error_text = format!("Failed to read default format: {e}");
                 log::log(format!("audio output config error ({api} · {name}): {e}"));
-                return;
+                return Err(format!("Failed to read default format: {e}"));
             }
         };
         let fmt = supported.sample_format();
@@ -746,9 +829,6 @@ impl AudioEngine {
         self.device_name = name.clone();
 
         let attempts: Vec<(Option<u32>, String)> = if is_asio {
-            // Always ask ASIO for its smallest supported buffer first (not
-            // only when min == max); fall back to the driver default if the
-            // fixed size is rejected.
             match supported.buffer_size() {
                 cpal::SupportedBufferSize::Range { min, .. } if (32..=4096).contains(min) => {
                     vec![
@@ -759,7 +839,13 @@ impl AudioEngine {
                 _ => vec![(None, "default".into())],
             }
         } else {
-            vec![(Some(256), "fixed 256".into()), (None, "default".into())]
+            vec![
+                (
+                    Some(default_buffer_frames()),
+                    format!("fixed {}", default_buffer_frames()),
+                ),
+                (None, "default".into()),
+            ]
         };
 
         let mut last_err = String::new();
@@ -789,10 +875,10 @@ impl AudioEngine {
                             "audio output: {api} · {name} @ {} Hz, {} ch, {fmt:?}, buffer {frames} frames ({ms:.1} ms, requested {label})",
                             c.sample_rate, c.channels
                         ));
-                        self.stream = Some(OutputStream::Cpal(stream));
+                        self.stream = Some(Box::new(stream));
                         self.running = true;
                         self.buffer_frames = frames;
-                        return;
+                        return Ok(());
                     }
                     Err(e) => {
                         last_err = e.to_string();
@@ -810,74 +896,23 @@ impl AudioEngine {
             }
         }
         log::log(format!("audio output failed: {api} · {name}: {last_err}"));
-        self.error_text = last_err;
+        Err(last_err)
     }
 
-    fn start_exclusive(&mut self, preset: Preset, wanted_id: Option<&str>, fallback_name: &str) {
-        let (tx, rx) = mpsc::channel::<Result<ExReady, String>>();
-        let stop = Arc::new(AtomicBool::new(false));
-        let shared = self.shared.clone();
-        let err_slot = self.error.clone();
-        let dev_id = wanted_id.map(str::to_string);
-        let stop_thread = stop.clone();
-        let join = thread::spawn(move || {
-            ensure_pro_audio_thread();
-            let _ = initialize_mta();
-            match ex_open(dev_id.as_deref()) {
-                Ok(session) => run_exclusive(session, shared, preset, stop_thread, err_slot, tx),
-                Err(e) => {
-                    let _ = tx.send(Err(e));
-                }
-            }
-        });
-
-        match rx.recv_timeout(Duration::from_secs(4)) {
-            Ok(Ok(r)) => {
-                let ms = r.frames as f32 / r.sample_rate.max(1) as f32 * 1000.0;
-                log::log(format!(
-                    "audio output: {API_WASAPI_EX} · {} @ {} Hz, {} ch, {}, buffer {} frames ({ms:.1} ms)",
-                    r.device_name, r.sample_rate, r.channels, r.fmt, r.frames
-                ));
-                self.sample_rate = r.sample_rate;
-                self.channels = r.channels;
-                self.device_name = r.device_name;
-                self.buffer_frames = r.frames as u32;
-                self.running = true;
-                self.stream = Some(OutputStream::Exclusive(ExclusiveHandle {
-                    stop,
-                    join: Some(join),
-                }));
-            }
-            Ok(Err(e)) => {
-                let _ = join.join();
-                log::log(format!(
-                    "audio output failed: {API_WASAPI_EX} · {fallback_name}: {e}"
-                ));
-                self.device_name = fallback_name.to_string();
-                self.error_text = e;
-            }
-            Err(_) => {
-                // Device init hung: tell the thread to stop and detach it.
-                stop.store(true, Ordering::Relaxed);
-                drop(join);
-                let msg = "Exclusive-mode open timed out (4 s)".to_string();
-                log::log(format!(
-                    "audio output failed: {API_WASAPI_EX} · {fallback_name}: {msg}"
-                ));
-                self.device_name = fallback_name.to_string();
-                self.error_text = msg;
-            }
+    /// Device id to ask cpal for (the resolved id string).
+    fn device_id_of<'a>(&self, device: &'a OutputDeviceInfo) -> Option<&'a str> {
+        if device.id.is_empty() {
+            None
+        } else {
+            Some(device.id.as_str())
         }
     }
 }
 
-mod asio;
-mod exclusive;
 mod host;
-#[cfg(test)]
-mod tests;
+mod stream;
 
-pub(crate) use asio::ensure_pro_audio_thread;
-use asio::*;
-use exclusive::*;
+pub(crate) use crate::os::audio::asio::ensure_pro_audio_thread;
+use crate::os::audio::asio::*;
 use host::*;
+use stream::*;

@@ -1,5 +1,7 @@
-use super::*;
-use crate::synth::SynthMsg;
+//! Sample-conversion / exclusive-writer tests for the WASAPI exclusive path.
+
+use crate::os::audio::exclusive::{ExFmt, write_exclusive_frames, write_sample};
+use crate::synth::{CHUNK_FRAMES, Preset, Synth, SynthMsg, SynthShared};
 
 #[test]
 fn sample_conversions_are_correct() {

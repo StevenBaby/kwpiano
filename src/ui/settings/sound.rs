@@ -2,6 +2,7 @@ use super::super::*;
 
 impl kwp {
     pub(super) fn settings_tab_sound(&mut self, ui: &mut egui::Ui, scroll_h: f32) {
+        let s = crate::os::ui::dialog_scale(self.ui_scale);
         egui::ScrollArea::vertical()
             .id_salt("settings-scroll-sound")
             .auto_shrink([false, false])
@@ -47,7 +48,7 @@ impl kwp {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         ui.label(
                             egui::RichText::new(self.lang.pick("内置音色", "Built-in sounds"))
-                                .size(10.5)
+                                .size(10.5 * s)
                                 .color(dim_col),
                         );
                         ui.menu_button(self.lang.pick("前奏", "Prelude"), |ui| {
@@ -163,17 +164,18 @@ impl kwp {
                         ui.separator();
                         ui.label(
                             egui::RichText::new(self.lang.pick("系统音色", "System sounds"))
-                                .size(10.5)
+                                .size(10.5 * s)
                                 .color(dim_col),
                         );
-                        let gs_row = ("Microsoft GS Wavetable Synth", egui::Atom::grow(), "Synth");
+                        let gs_label = crate::ui::gs_display_name();
+                        let gs_row = (gs_label, egui::Atom::grow(), "Synth");
                         if ui.selectable_label(self.source_gs, gs_row).clicked() {
                             pick_gs = true;
                         }
                         ui.separator();
                         ui.label(
                             egui::RichText::new(self.lang.pick("插件音色", "Plugin sounds"))
-                                .size(10.5)
+                                .size(10.5 * s)
                                 .color(dim_col),
                         );
                         if let Some(name) = &vst_row_name {
@@ -273,7 +275,7 @@ impl kwp {
                             "Connected" => self.lang.pick("已连接", "Connected"),
                             "Disabled" => self.lang.pick("未启用", "Disabled"),
                             "GS Wavetable Synth output port not found" => self.lang.pick(
-                                "未找到 Microsoft GS Wavetable Synth 输出端口",
+                                "未找到 GS Wavetable 输出端口",
                                 "GS Wavetable Synth output port not found",
                             ),
                             _ => st.as_str(),
@@ -283,7 +285,7 @@ impl kwp {
                                 UiLang::Zh => format!("GS 音源：{st_disp}"),
                                 UiLang::En => format!("GS synth: {st_disp}"),
                             })
-                            .size(10.5)
+                            .size(10.5 * s)
                             .color(self.pal.dim),
                         );
                     }
@@ -302,13 +304,13 @@ impl kwp {
                             .map(|n| n.to_string_lossy().to_string())
                             .unwrap_or_else(|| job.path.display().to_string());
                         ui.horizontal(|ui| {
-                            ui.add(egui::Spinner::new().size(13.0).color(self.pal.accent));
+                            ui.add(egui::Spinner::new().size(13.0 * s).color(self.pal.accent));
                             ui.label(
                                 egui::RichText::new(match self.lang {
                                     UiLang::Zh => format!("正在加载 {name}…"),
                                     UiLang::En => format!("Loading {name}…"),
                                 })
-                                .size(10.5)
+                                .size(10.5 * s)
                                 .color(dim_col),
                             );
                         });
@@ -323,12 +325,12 @@ impl kwp {
                                 inst.kind_badge(),
                                 inst.sample_rate()
                             ))
-                            .size(10.5)
+                            .size(10.5 * s)
                             .color(dim_col),
                         );
                     }
                     if let Some(err) = &self.vst_error {
-                        ui.label(egui::RichText::new(err).size(10.5).color(self.pal.red));
+                        ui.label(egui::RichText::new(err).size(10.5 * s).color(self.pal.red));
                     }
                     let has_editor = inst.as_ref().is_some_and(|i| i.has_editor());
                     let mut toggle_editor = false;
@@ -473,7 +475,7 @@ impl kwp {
                         "100 = 各音色默认混响湿度，0 = 关闭",
                         "100 = each preset's default reverb, 0 = off",
                     ))
-                    .size(10.0)
+                    .size(10.0 * s)
                     .color(self.pal.dim),
                 );
                 ui.separator();

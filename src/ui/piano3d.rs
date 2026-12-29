@@ -4,7 +4,7 @@
 //! the near/front edge to the far/back edge, z up) and projected through a
 //! pitched perspective camera that looks down from the player's side. Faces are
 //! drawn with egui meshes/polygons so the view works with both the Glow and the
-//! wgpu (DX12) renderer.
+//! wgpu renderer (DX12 on Windows, Vulkan/GL on Linux).
 
 use super::*;
 

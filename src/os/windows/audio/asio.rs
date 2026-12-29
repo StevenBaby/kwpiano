@@ -2,24 +2,17 @@
 /// SDK's global entry point (`ASIOControlPanel()` in common/asio.cpp), which
 /// acts on the driver instance loaded by cpal's ASIO host. Returns the ASIO
 /// error code (0 = OK).
-#[cfg(windows)]
-pub(super) fn asio_control_panel() -> i32 {
+pub(crate) fn asio_control_panel() -> i32 {
     unsafe extern "C" {
         fn ASIOControlPanel() -> i32;
     }
     unsafe { ASIOControlPanel() }
 }
 
-#[cfg(not(windows))]
-pub(super) fn asio_control_panel() -> i32 {
-    -1
-}
-
 /// Raise the current thread to the "Pro Audio" MMCSS class (best effort, once
 /// per thread). Gives the MIDI callback and the WASAPI-exclusive writer thread
 /// real-time-ish scheduling so notes are picked up without extra jitter.
-#[cfg(windows)]
-pub(super) mod mmcss {
+pub(crate) mod mmcss {
     use std::cell::RefCell;
 
     #[link(name = "avrt")]
@@ -47,7 +40,7 @@ pub(super) mod mmcss {
         static CURRENT: RefCell<Option<Guard>> = const { RefCell::new(None) };
     }
 
-    pub(super) fn ensure() {
+    pub(crate) fn ensure() {
         CURRENT.with(|slot| {
             let mut g = slot.borrow_mut();
             if g.is_none() {
@@ -63,11 +56,7 @@ pub(super) mod mmcss {
     }
 }
 
-/// Idempotent per-thread MMCSS "Pro Audio" promotion (no-op off Windows).
-#[cfg(windows)]
+/// Idempotent per-thread MMCSS "Pro Audio" promotion.
 pub(crate) fn ensure_pro_audio_thread() {
     mmcss::ensure();
 }
-
-#[cfg(not(windows))]
-pub(crate) fn ensure_pro_audio_thread() {}

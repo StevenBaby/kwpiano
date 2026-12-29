@@ -14,24 +14,33 @@ pub(super) fn prelude_slider(
     decimals: usize,
     scale: f32,
     pal: Palette,
+    s: f32,
 ) -> (bool, bool) {
     let row_w = ui.available_width();
-    let slider_w = (row_w - PRELUDE_BOX_W - PRELUDE_GAP).max(120.0);
+    let slider_w = (row_w - PRELUDE_BOX_W * s - PRELUDE_GAP * s).max(120.0 * s);
     let mut changed = false;
     let mut finished = false;
     let mut shown = *value * scale;
-    ui.label(egui::RichText::new(label).size(11.5).color(pal.text));
+    ui.label(egui::RichText::new(label).size(11.5 * s).color(pal.text));
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.spacing_mut().slider_width = slider_w;
         let sr = ui.add_sized(
-            [slider_w, 22.0],
+            [slider_w, 22.0 * s],
             egui::Slider::new(&mut shown, range.clone()).show_value(false),
         );
         changed |= sr.changed();
         finished |= sr.drag_stopped() || sr.clicked() || sr.lost_focus();
-        ui.add_space(PRELUDE_GAP);
-        let dr = fixed_value_box(ui, &mut shown, range, 0.5, decimals, PRELUDE_BOX_W, 22.0);
+        ui.add_space(PRELUDE_GAP * s);
+        let dr = fixed_value_box(
+            ui,
+            &mut shown,
+            range,
+            0.5,
+            decimals,
+            PRELUDE_BOX_W * s,
+            22.0 * s,
+        );
         changed |= dr.changed();
         finished |= dr.drag_stopped() || dr.clicked() || dr.lost_focus();
     });
@@ -47,11 +56,12 @@ fn prelude_tab_bar(
     lang: UiLang,
     current: PreludeTab,
     pal: Palette,
+    s: f32,
 ) -> Option<PreludeTab> {
     let mut picked = None;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let font = egui::FontId::proportional(13.0);
+        ui.spacing_mut().item_spacing.x = 4.0 * s;
+        let font = egui::FontId::proportional(13.0 * s);
         for (tab, zh, en) in [
             (PreludeTab::Tone, "音色", "Tone"),
             (PreludeTab::Decay, "衰减", "Decay"),
@@ -64,8 +74,8 @@ fn prelude_tab_bar(
                 font.clone(),
                 Color32::PLACEHOLDER,
             );
-            let w = galley.size().x + 16.0;
-            let (_, rect) = ui.allocate_space(egui::vec2(w, 24.0));
+            let w = galley.size().x + 16.0 * s;
+            let (_, rect) = ui.allocate_space(egui::vec2(w, 24.0 * s));
             let id = ui.make_persistent_id(("prelude-tab", tab as u8));
             let resp = ui
                 .interact(rect, id, Sense::click())
@@ -80,15 +90,15 @@ fn prelude_tab_bar(
             let pt = ui.painter_at(rect);
             let pos = egui::pos2(
                 rect.center().x - galley.size().x * 0.5,
-                rect.center().y - galley.size().y * 0.5 - 1.0,
+                rect.center().y - galley.size().y * 0.5 - 1.0 * s,
             );
             pt.galley(pos, galley, color);
             if active {
                 let line = egui::Rect::from_min_size(
-                    egui::pos2(rect.left() + 6.0, rect.bottom() - 2.0),
-                    egui::vec2(rect.width() - 12.0, 2.0),
+                    egui::pos2(rect.left() + 6.0 * s, rect.bottom() - 2.0 * s),
+                    egui::vec2(rect.width() - 12.0 * s, 2.0 * s),
                 );
-                pt.rect_filled(line, cr(1.0), pal.accent);
+                pt.rect_filled(line, cr(1.0 * s), pal.accent);
             }
             if resp.clicked() && !active {
                 picked = Some(tab);
@@ -99,7 +109,7 @@ fn prelude_tab_bar(
 }
 
 macro_rules! param_row {
-    ($ui:expr, $value:expr, $zh:expr, $en:expr, $lo:expr, $hi:expr, $dec:expr, $scale:expr, $lang:expr, $pal:expr) => {
+    ($ui:expr, $value:expr, $zh:expr, $en:expr, $lo:expr, $hi:expr, $dec:expr, $scale:expr, $lang:expr, $pal:expr, $s:expr) => {
         prelude_slider(
             $ui,
             $lang.pick($zh, $en),
@@ -108,6 +118,7 @@ macro_rules! param_row {
             $dec,
             $scale,
             $pal,
+            $s,
         )
     };
 }
@@ -116,7 +127,13 @@ impl kwp {
     /// Open the Prelude window, or bring it to the front.
     pub(super) fn open_prelude_window(&mut self, ctx: &egui::Context) {
         if self.show_prelude {
-            raise_viewport(ctx, "Prelude");
+            raise_existing_window(
+                &mut self.show_prelude,
+                &mut self.reopen_window,
+                ctx,
+                "Prelude",
+                "prelude",
+            );
         } else {
             self.show_prelude = true;
             self.center_prelude = true;
@@ -315,29 +332,39 @@ impl kwp {
         if !self.show_prelude {
             return;
         }
-        crate::probe::window_tick("prelude");
         let lang = self.lang;
+        let s = crate::os::ui::dialog_scale(self.ui_scale);
         let viewport_id = egui::ViewportId::from_hash_of("Prelude");
         let mut builder = egui::ViewportBuilder::default()
             .with_title(lang.pick("前奏", "Prelude"))
             .with_icon(app_icon())
             .with_transparent(false)
-            .with_inner_size([380.0, 660.0])
-            .with_min_inner_size([340.0, 560.0]);
+            .with_inner_size([380.0 * s, 660.0 * s])
+            .with_min_inner_size([340.0 * s, 560.0 * s]);
         if self.center_prelude {
             self.center_prelude = false;
             if let Some(pos) = centered_viewport_pos(ctx, 380.0, 660.0) {
                 builder = builder.with_position(pos);
             }
         }
+        ctx.show_viewport_deferred(viewport_id, builder, |ui, _class| {
+            crate::ui::app_ptr::with_app(|app| app.prelude_window_ui(ui));
+        });
+    }
+
+    /// Body of the Prelude window (deferred viewport: own pass).
+    fn prelude_window_ui(&mut self, ui: &mut egui::Ui) {
+        crate::probe::window_tick("prelude");
+        let s = crate::os::ui::dialog_scale(self.ui_scale);
         let mut close_requested = false;
+        let lang = self.lang;
         let pal = self.pal;
         let mut reset_requested = false;
         let mut load_requested = false;
         let mut save_requested = false;
         let mut save_as_requested = false;
         let mut clear_requested: Option<String> = None;
-        ctx.show_viewport_immediate(viewport_id, builder, |ui, _class| {
+        {
             if ui.ctx().input(|i| i.viewport().close_requested()) {
                 close_requested = true;
             }
@@ -354,12 +381,12 @@ impl kwp {
                 .frame(
                     egui::Frame::NONE
                         .fill(pal.bg)
-                        .inner_margin(egui::Margin::same(14)),
+                        .inner_margin(egui::Margin::same((14.0 * s).round() as i8)),
                 )
                 .show(ui, |ui| {
                     ui.label(
                         egui::RichText::new(lang.pick("前奏", "Prelude"))
-                            .size(21.0)
+                            .size(21.0 * s)
                             .strong()
                             .color(pal.text),
                     );
@@ -368,7 +395,7 @@ impl kwp {
                             "前奏 · 可调加法/模态合成核心 · 每个音色独立参数",
                             "Prelude · adjustable additive/modal core · per-sound parameters",
                         ))
-                        .size(10.5)
+                        .size(10.5 * s)
                         .color(pal.dim),
                     );
                     ui.add_space(6.0);
@@ -483,13 +510,13 @@ impl kwp {
                                 "当前音源不是内置合成器；以下参数会在切回内置音色后生效。",
                                 "The active source is not the built-in synth; these controls apply when switching back to a built-in sound.",
                             ))
-                            .size(10.0)
+                            .size(10.0 * s)
                             .color(pal.accent),
                         );
                     }
 
                     ui.add_space(10.0);
-                    if let Some(tab) = prelude_tab_bar(ui, lang, self.prelude_tab, pal) {
+                    if let Some(tab) = prelude_tab_bar(ui, lang, self.prelude_tab, pal, s) {
                         self.prelude_tab = tab;
                     }
                     ui.separator();
@@ -505,55 +532,55 @@ impl kwp {
                         PreludeTab::Tone => {
                             let (c, f) = param_row!(
                                 ui, &mut patch.tilt_base, "倾斜（基础亮度）", "Tilt (base)",
-                                0.1, 4.0, 2, 1.0, lang, pal
+                                0.1, 4.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.tilt_vel, "倾斜力度响应", "Tilt (velocity)",
-                                0.0, 3.0, 2, 1.0, lang, pal
+                                0.0, 3.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.inharm_base, "非谐性 (×1e-4)", "Inharmonicity (×1e-4)",
-                                0.0, 20.0, 2, 10_000.0, lang, pal
+                                0.0, 20.0, 2, 10_000.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.inharm_pitch, "非谐性斜率 (×1e-4)", "Inharm. Slope (×1e-4)",
-                                0.0, 20.0, 2, 10_000.0, lang, pal
+                                0.0, 20.0, 2, 10_000.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.detune_base, "失谐 (音分)", "Detune (cents)",
-                                0.0, 20.0, 2, 1.0, lang, pal
+                                0.0, 20.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.detune_pitch, "失谐斜率 (音分)", "Detune Slope (cents)",
-                                0.0, 20.0, 2, 1.0, lang, pal
+                                0.0, 20.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.strike, "击弦点 (0–0.45)", "Strike (0–0.45)",
-                                0.0, 0.45, 3, 1.0, lang, pal
+                                0.0, 0.45, 3, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.partials, "分音数 (1–12)", "Partials (1–12)",
-                                1.0, 12.0, 0, 1.0, lang, pal
+                                1.0, 12.0, 0, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.reverb, "混响", "Reverb",
-                                0.0, 1.0, 2, 1.0, lang, pal
+                                0.0, 1.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
@@ -561,49 +588,49 @@ impl kwp {
                         PreludeTab::Decay => {
                             let (c, f) = param_row!(
                                 ui, &mut patch.decay_base, "衰减速率", "Decay Rate",
-                                0.0, 10.0, 3, 1.0, lang, pal
+                                0.0, 10.0, 3, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.decay_pitch, "音高衰减斜率", "Decay Key Slope",
-                                0.0, 10.0, 2, 1.0, lang, pal
+                                0.0, 10.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.decay_exp, "衰减曲线指数", "Decay Curve",
-                                0.25, 4.0, 2, 1.0, lang, pal
+                                0.25, 4.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.edge_base, "分音衰减", "Partial Damping",
-                                0.0, 2.0, 2, 1.0, lang, pal
+                                0.0, 2.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.edge_extra, "高次分音衰减", "Damping Slope",
-                                0.0, 2.0, 2, 1.0, lang, pal
+                                0.0, 2.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.edge_exp, "分音衰减指数", "Damping Curve",
-                                0.25, 3.0, 2, 1.0, lang, pal
+                                0.25, 3.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.slow_mix, "余韵混合", "Aftersound Mix",
-                                0.0, 0.92, 2, 1.0, lang, pal
+                                0.0, 0.92, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.slow_rate, "余韵衰减率", "Aftersound Rate",
-                                0.01, 1.0, 2, 1.0, lang, pal
+                                0.01, 1.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
@@ -611,55 +638,55 @@ impl kwp {
                         PreludeTab::Envelope => {
                             let (c, f) = param_row!(
                                 ui, &mut patch.attack_base, "起音 (ms)", "Attack (ms)",
-                                0.0, 1000.0, 1, 1000.0, lang, pal
+                                0.0, 1000.0, 1, 1000.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.attack_vel, "起音力度斜率 (ms)", "Attack Velocity (ms)",
-                                0.0, 500.0, 1, 1000.0, lang, pal
+                                0.0, 500.0, 1, 1000.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.release_base, "释放 (ms)", "Release (ms)",
-                                0.0, 5000.0, 0, 1000.0, lang, pal
+                                0.0, 5000.0, 0, 1000.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.release_pitch, "释放斜率 (ms)", "Release Key (ms)",
-                                0.0, 2000.0, 0, 1000.0, lang, pal
+                                0.0, 2000.0, 0, 1000.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.level_gain, "电平", "Level",
-                                0.0, 2.0, 2, 1.0, lang, pal
+                                0.0, 2.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.level_floor, "力度下限", "Velocity Floor",
-                                0.0, 1.0, 2, 1.0, lang, pal
+                                0.0, 1.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.level_exp, "力度曲线", "Velocity Curve",
-                                0.25, 3.0, 2, 1.0, lang, pal
+                                0.25, 3.0, 2, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.hammer, "槌击噪声", "Hammer Noise",
-                                0.0, 0.5, 3, 1.0, lang, pal
+                                0.0, 0.5, 3, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut patch.hammer_hz, "槌击频率 (Hz)", "Hammer Freq (Hz)",
-                                200.0, 12000.0, 0, 1.0, lang, pal
+                                200.0, 12000.0, 0, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
@@ -667,20 +694,20 @@ impl kwp {
                         PreludeTab::Global => {
                             let (c, f) = param_row!(
                                 ui, &mut global.tune_cents, "音高微调 (ct)", "Tune (ct)",
-                                -100.0, 100.0, 0, 1.0, lang, pal
+                                -100.0, 100.0, 0, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut global.width, "立体声宽度 (%)", "Stereo Width (%)",
-                                0.0, 200.0, 0, 1.0, lang, pal
+                                0.0, 200.0, 0, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
                             let (c, f) = param_row!(
                                 ui, &mut global.sustain_voices,
                                 "延音复音上限 (4–32)", "Sustain Voices (4–32)",
-                                4.0, 32.0, 0, 1.0, lang, pal
+                                4.0, 32.0, 0, 1.0, lang, pal, s
                             );
                             changed |= c;
                             finished |= f;
@@ -690,7 +717,7 @@ impl kwp {
                                     "全局参数实时作用于所有音色；Tone / Decay / Envelope 的参数属于当前音色，修改对新触发的音符生效。",
                                     "Global controls apply live to every sound; Tone / Decay / Envelope belong to the current sound and apply to new notes.",
                                 ))
-                                .size(10.0)
+                                .size(10.0 * s)
                                 .color(pal.dim),
                             );
                         }
@@ -732,7 +759,7 @@ impl kwp {
                             "修改任意出厂音色会自动转入「自定义」音色；全局音高与立体声宽度实时生效。",
                             "Editing a factory sound automatically switches to Custom; global tune and width apply live.",
                         ))
-                        .size(10.0)
+                        .size(10.0 * s)
                         .color(pal.dim),
                     );
                     ui.add_space(4.0);
@@ -767,14 +794,14 @@ impl kwp {
                                             self.prelude_params.width
                                         ),
                                     })
-                                    .size(10.0)
+                                    .size(10.0 * s)
                                     .color(pal.dim),
                                 );
                             },
                         );
                     });
                 });
-        });
+        }
         if load_requested {
             self.load_prelude_user_file();
         }
@@ -805,5 +832,7 @@ impl kwp {
                 self.persist_prelude();
             }
         }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
     }
 }
