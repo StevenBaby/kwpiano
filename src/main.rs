@@ -19,25 +19,60 @@ mod synth;
 mod ui;
 mod vst;
 
-/// Version text shown in the UI/logs. Debug (`-Fast`) builds inject
-/// KWPIANO_BUILD_LABEL=v_dbg_<HHMMSS> at compile time; releases show vX.Y.Z.
-pub fn version_label() -> &'static str {
-    option_env!("KWPIANO_BUILD_LABEL").unwrap_or(concat!("v", env!("CARGO_PKG_VERSION")))
+/// Cargo profile this binary was built with: `debug`, `fast` or `release`.
+pub fn build_profile() -> &'static str {
+    option_env!("KWPIANO_PROFILE").unwrap_or("unknown")
 }
 
-/// Main-window title: debug/fast builds append `debug YYYY-MM-DD HH:MM:SS`;
-/// release builds show only `kwpiano vX.Y.Z`.
-pub fn window_title() -> String {
-    let base = format!("kwpiano v{}", env!("CARGO_PKG_VERSION"));
-    let is_debug = option_env!("KWPIANO_BUILD_LABEL").is_some() || cfg!(debug_assertions);
-    if is_debug {
-        match option_env!("KWPIANO_BUILD_TIME") {
-            Some(t) if !t.is_empty() => format!("{base} debug {t}"),
-            _ => format!("{base} debug"),
-        }
+/// Build timestamp (`YYYY-MM-DD HH:MM:SS`, local time) stamped by build.rs.
+pub fn build_time() -> Option<&'static str> {
+    option_env!("KWPIANO_BUILD_TIME").filter(|t| !t.is_empty())
+}
+
+/// Short git commit the binary was built from (absent for snapshot builds).
+pub fn build_commit() -> Option<&'static str> {
+    option_env!("KWPIANO_GIT_COMMIT").filter(|c| !c.is_empty())
+}
+
+/// Target triple the binary was built for.
+pub fn build_target() -> &'static str {
+    option_env!("KWPIANO_TARGET").unwrap_or("unknown")
+}
+
+/// True for non-release builds (dev / fast / `build.ps1 -Fast`).
+pub fn is_debug_build() -> bool {
+    option_env!("KWPIANO_BUILD_LABEL").is_some()
+        || option_env!("KWPIANO_DEBUG_BUILD").is_some()
+        || cfg!(debug_assertions)
+}
+
+/// Build tag shown after the version in debug/fast builds.
+fn build_tag() -> &'static str {
+    if build_profile() == "fast" {
+        "fast"
     } else {
-        base
+        "debug"
     }
+}
+
+/// Version text shown in the UI/logs: `v0.3.0` for releases,
+/// `v0.3.0 fast 2026-12-29 15:39:17` for fast builds,
+/// `v0.3.0 debug 2026-12-29 15:39:17` for dev builds.
+pub fn version_label() -> String {
+    let base = format!("v{}", env!("CARGO_PKG_VERSION"));
+    if !is_debug_build() {
+        return base;
+    }
+    match build_time() {
+        Some(t) => format!("{base} {} {t}", build_tag()),
+        None => format!("{base} {}", build_tag()),
+    }
+}
+
+/// Main-window title: `kwpiano v0.3.0` (release) or
+/// `kwpiano v0.3.0 fast 2026-12-29 15:39:17` (fast build).
+pub fn window_title() -> String {
+    format!("kwpiano {}", version_label())
 }
 
 use std::sync::Arc;
@@ -485,4 +520,28 @@ fn main() -> eframe::Result<()> {
     // that blocks the single-instance guard on the next launch.
     log::log(format!("shutdown: forcing process exit (code {exit_code})"));
     std::process::exit(exit_code);
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn version_label_shape() {
+        let label = version_label();
+        assert!(label.starts_with("v"), "{label}");
+        assert!(
+            window_title().starts_with("kwpiano v"),
+            "{}",
+            window_title()
+        );
+        if is_debug_build() {
+            assert!(
+                label.contains("fast") || label.contains("debug"),
+                "debug/fast label should carry its tag: {label}"
+            );
+        } else {
+            assert_eq!(label, format!("v{}", env!("CARGO_PKG_VERSION")));
+        }
+    }
 }

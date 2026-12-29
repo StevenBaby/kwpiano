@@ -24,11 +24,11 @@ impl kwp {
                         .strong()
                         .size(18.0 * s),
                 );
-                let ver_text = concat!("v", env!("CARGO_PKG_VERSION"));
+                let ver_text = crate::version_label();
                 let ver_font = egui::FontId::proportional(8.0 * s);
                 let ver_galley = ui
                     .painter()
-                    .layout_no_wrap(ver_text.to_string(), ver_font, pal.dim);
+                    .layout_no_wrap(ver_text, ver_font, pal.dim);
                 let ver_pos = Pos2::new(
                     title.rect.right() + 2.5 * s,
                     title.rect.bottom() - ver_galley.size().y,

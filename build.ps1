@@ -49,10 +49,10 @@ if ($Fast) {
     # Match `cargo fast`: no RUSTFLAGS, so both commands share the incremental cache.
     Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
     $now = Get-Date
-    $buildLabel = "v_dbg_" + ($now.ToString("HHmmss"))
-    $env:KWPIANO_BUILD_LABEL = $buildLabel
+    Remove-Item Env:KWPIANO_BUILD_LABEL -ErrorAction SilentlyContinue
     $env:KWPIANO_BUILD_TIME = $now.ToString("yyyy-MM-dd HH:mm:ss")
-    Write-Host "debug build label: $buildLabel ($($env:KWPIANO_BUILD_TIME))"
+    $buildLabel = "fast $($env:KWPIANO_BUILD_TIME)"
+    Write-Host "fast build label: v$version $buildLabel"
     cargo build --profile fast
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     New-Item -ItemType Directory -Force dist | Out-Null
@@ -66,7 +66,7 @@ if ($Fast) {
         }
     }
     if (-not $copied) { throw "cannot overwrite dist\kwpiano-latest.exe (still in use)" }
-    Write-Host "fast-built dist\kwpiano-latest.exe ($buildLabel; profile fast; versioned exe/32-bit host untouched)"
+    Write-Host "fast-built dist\kwpiano-latest.exe (v$version $buildLabel; profile fast; versioned exe/32-bit host untouched)"
     exit 0
 }
 Remove-Item Env:KWPIANO_BUILD_LABEL -ErrorAction SilentlyContinue
