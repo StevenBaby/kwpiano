@@ -356,12 +356,13 @@ fn jianpu_labels_and_style_keys() {
     assert_eq!(key_name(12), "C#");
     assert_eq!(key_name(13), "Cb");
     assert_eq!(key_name(14), "Gb");
-    assert_eq!(KEY_CHOICES[0], 0); // C
-    assert_eq!(KEY_CHOICES[1], 7); // G
-    assert_eq!(KEY_CHOICES[2], 2); // D
-    assert_eq!(key_name(KEY_CHOICES[7]), "C#");
-    assert_eq!(key_name(KEY_CHOICES[8]), "Cb");
-    assert_eq!(key_name(KEY_CHOICES[9]), "Gb");
+    assert_eq!(key_name(KEY_CHOICES[0]), "C#");
+    assert_eq!(key_name(KEY_CHOICES[1]), "F#");
+    assert_eq!(key_name(KEY_CHOICES[6]), "G");
+    assert_eq!(key_name(KEY_CHOICES[7]), "C"); // C centered
+    assert_eq!(key_name(KEY_CHOICES[8]), "F");
+    assert_eq!(key_name(KEY_CHOICES[13]), "Gb");
+    assert_eq!(key_name(KEY_CHOICES[14]), "Cb");
     assert_eq!(KeyLabelStyle::default(), KeyLabelStyle::Name);
     assert_eq!(KeyLabelStyle::ALL.len(), 5);
     assert_eq!(KeyLabelStyle::from_key("name"), Some(KeyLabelStyle::Name));

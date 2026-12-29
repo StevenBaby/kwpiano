@@ -1144,7 +1144,7 @@ fn settings_get_json() -> Value {
             "prelude_presets": crate::synth::Preset::ALL.iter().map(|p| json!({"key": p.key(), "label": p.label()})).collect::<Vec<_>>(),
             "nocturne_presets": crate::synth::NocturnePreset::ALL.iter().map(|p| json!({"key": p.key()})).collect::<Vec<_>>(),
             "temperaments": crate::synth::Temperament::ALL.iter().map(|t| json!({"key": t.key()})).collect::<Vec<_>>(),
-            "key_signatures": ["C", "G", "D", "A", "E", "B", "F#", "C#", "Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F"],
+            "key_signatures": ["C#", "F#", "B", "E", "A", "D", "G", "C", "F", "Bb", "Eb", "Ab", "Db", "Gb", "Cb"],
             "graphics_quality": ["high", "medium", "low"],
             "keyboard_layout": ["full104", "compact61", "none"],
             "piano_view": ["flat", "3d", "none"],
@@ -1758,8 +1758,8 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
             }
             if let Some(ks) = args.get("key_signature").and_then(|v| v.as_str()) {
                 if ![
-                    "C", "G", "D", "A", "E", "B", "F#", "C#", "Cb", "Gb", "Db", "Ab", "Eb", "Bb",
-                    "F",
+                    "C#", "F#", "B", "E", "A", "D", "G", "C", "F", "Bb", "Eb", "Ab", "Db", "Gb",
+                    "Cb",
                 ]
                 .iter()
                 .any(|x| x.eq_ignore_ascii_case(ks))

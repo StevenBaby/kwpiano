@@ -139,9 +139,9 @@ pub(super) const KEY_NAMES: [&str; 15] = [
     "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B", "C#", "Cb", "Gb",
 ];
 
-/// Display order in Key selectors (circle of fifths from C):
-/// C G D A E B F# C# Cb Gb Db Ab Eb Bb F.
-pub(super) const KEY_CHOICES: [i32; 15] = [0, 7, 2, 9, 4, 11, 6, 12, 13, 14, 1, 8, 3, 10, 5];
+/// Display order in Key selectors (C centered, sharps left, flats right):
+/// C# F# B E A D G C F Bb Eb Ab Db Gb Cb.
+pub(super) const KEY_CHOICES: [i32; 15] = [12, 6, 11, 4, 9, 2, 7, 0, 5, 10, 3, 8, 1, 14, 13];
 
 pub(super) fn key_name(idx: i32) -> &'static str {
     KEY_NAMES[idx.rem_euclid(15) as usize]
