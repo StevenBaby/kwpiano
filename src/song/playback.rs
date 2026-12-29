@@ -443,17 +443,26 @@ pub fn seek_playback(position_ms: f64, shared: &Arc<SynthShared>) -> Result<(), 
     if crate::song::is_recording() {
         return Err("stop recording before seeking".to_string());
     }
-    start_playback_internal(&path, shared, position_ms.max(0.0), was_paused)
+    // Seeking (including dragging the progress bar back to 0) is not an
+    // "open": keep the live keyboard layout/key signature edits intact.
+    start_playback_internal(&path, shared, position_ms.max(0.0), was_paused, false)
 }
 
 /// Load a song file and play it from the beginning.
 pub fn start_playback(path: &Path, shared: Arc<SynthShared>) -> Result<(), String> {
-    start_playback_internal(path, &shared, 0.0, false)
+    start_playback_internal(path, &shared, 0.0, false, true)
+}
+
+/// Replay the already-loaded song from the beginning without re-applying its
+/// embedded keymap / initial setting group (replay is not the same as opening
+/// a file, so live keyboard layout edits are preserved).
+pub fn replay_playback(path: &Path, shared: Arc<SynthShared>) -> Result<(), String> {
+    start_playback_internal(path, &shared, 0.0, false, false)
 }
 
 /// Load a song file without starting playback (opened paused at position 0).
 pub fn load_playback(path: &Path, shared: Arc<SynthShared>) -> Result<(), String> {
-    start_playback_internal(path, &shared, 0.0, true)
+    start_playback_internal(path, &shared, 0.0, true, true)
 }
 
 /// Resolve an FPM key event through the live keyboard snapshot: current keymap
@@ -513,6 +522,7 @@ fn start_playback_internal(
     shared: &Arc<SynthShared>,
     start_ms: f64,
     start_paused: bool,
+    apply_initial_group: bool,
 ) -> Result<(), String> {
     // Stop any existing session first (also silences old held notes).
     if is_playing() {
@@ -581,23 +591,34 @@ fn start_playback_internal(
     let thread_title = title.clone();
     let thread_duration = duration_ms;
     let thread_start = start_ms;
+    let apply_initial_group_thread = apply_initial_group;
     PLAYING.store(true, Ordering::SeqCst);
     store_position(start_ms);
     clear_song_keys();
-    if let Some(cfg) = initial_config {
-        set_song_display(cfg);
-        fpm_group_config_to_shared(&shared, &cfg);
-    } else {
-        clear_song_display();
+    if apply_initial_group {
+        if let Some(cfg) = initial_config {
+            set_song_display(cfg);
+            fpm_group_config_to_shared(&shared, &cfg);
+        } else {
+            clear_song_display();
+        }
+        if let Some(km) = initial_keymap.as_ref() {
+            set_song_keymap(km.clone());
+            fpm_group_keymap_to_shared(&shared, km);
+        } else {
+            clear_song_keymap();
+        }
     }
-    if let Some(km) = initial_keymap.as_ref() {
-        set_song_keymap(km.clone());
-        fpm_group_keymap_to_shared(&shared, km);
+    let loop_config = if apply_initial_group {
+        initial_config
     } else {
-        clear_song_keymap();
-    }
-    let loop_config = initial_config;
-    let loop_keymap = initial_keymap;
+        None
+    };
+    let loop_keymap = if apply_initial_group {
+        initial_keymap
+    } else {
+        None
+    };
 
     let handle = thread::Builder::new()
         .name("kwpiano-song-playback".to_string())
@@ -691,12 +712,16 @@ fn start_playback_internal(
                         }
                         PlayAction::Key { vk, down } => set_song_key(*vk, *down),
                         PlayAction::Config(cfg) => {
-                            set_song_display(*cfg);
-                            fpm_group_config_to_shared(&shared_thread, cfg);
+                            if apply_initial_group_thread || events[idx].time_ms > 0.0 {
+                                set_song_display(*cfg);
+                                fpm_group_config_to_shared(&shared_thread, cfg);
+                            }
                         }
                         PlayAction::KeyMap(km) => {
-                            set_song_keymap(km.clone());
-                            fpm_group_keymap_to_shared(&shared_thread, km);
+                            if apply_initial_group_thread || events[idx].time_ms > 0.0 {
+                                set_song_keymap(km.clone());
+                                fpm_group_keymap_to_shared(&shared_thread, km);
+                            }
                         }
                     }
                     idx += 1;

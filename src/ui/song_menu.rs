@@ -103,7 +103,16 @@ impl kwp {
         }
     }
 
+    /// Replay an already-opened song from the start without resetting the
+    /// live keyboard layout/settings (replay is not an "open").
     pub(super) fn song_play(&mut self, path: &Path) {
+        if let Err(e) = crate::song::replay_playback(path, self.shared.clone()) {
+            crate::log::log(format!("song: play failed: {e}"));
+        }
+    }
+
+    /// Open a song file for playback and apply its embedded keymap/settings.
+    pub(super) fn song_open_play(&mut self, path: &Path) {
         self.apply_song_initial_keyboard(path);
         if let Err(e) = crate::song::start_playback(path, self.shared.clone()) {
             crate::log::log(format!("song: play failed: {e}"));
@@ -119,7 +128,7 @@ impl kwp {
         if let Some(path) = dlg.pick_file() {
             remember_song_dir(&path);
             if self.auto_play_on_open {
-                self.song_play(&path);
+                self.song_open_play(&path);
             } else {
                 self.apply_song_initial_keyboard(&path);
                 if let Err(e) = crate::song::load_playback(&path, self.shared.clone()) {

@@ -26,9 +26,9 @@ pub use offline::{
 };
 pub use playback::{
     close_song, fpm_meta_state, is_paused, last_song, load_playback, loop_enabled, meta_revision,
-    playback_speed, save_song_meta, save_song_meta_as, seek_playback, set_loop_enabled,
-    set_playback_speed, song_progress, start_playback, stop_playback, toggle_pause,
-    update_song_meta,
+    playback_speed, replay_playback, save_song_meta, save_song_meta_as, seek_playback,
+    set_loop_enabled, set_playback_speed, song_progress, start_playback, stop_playback,
+    toggle_pause, update_song_meta,
 };
 pub(crate) use recording::record_message;
 pub use recording::{is_playing, is_recording, recording_stats, start_recording, stop_recording};
