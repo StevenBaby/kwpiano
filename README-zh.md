@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-kwpiano 是一个面向 Windows 的钢琴演奏与练习工具：打开即弹，支持电脑键盘、MIDI 键盘和鼠标演奏，内置物理建模钢琴，也能加载 VST 插件与系统音源。
+kwpiano 是一个面向 Windows 与 Linux 的钢琴演奏与练习工具：打开即弹，支持电脑键盘、MIDI 键盘和鼠标演奏，内置物理建模钢琴，也能加载 VST 插件与系统音源。
 
 ![screenshots](./assets/screenshots/screenshots2.png)
 
@@ -17,21 +17,21 @@ kwpiano 是一个面向 Windows 的钢琴演奏与练习工具：打开即弹，
 - **VST 插件音源**：支持 VST3、VST2 64 位和 VST2 32 位乐器插件，内置插件管理器、插件编辑器、插件状态自动保存与恢复。管理器提供「收藏」和「最近」页签：每个收藏可保存多套独立命名状态（支持重命名、复制、拖动排序、移除单个/全部），最近按「插件 + 状态」分别记录，常规列表直接加载时不带状态且不会覆盖已保存的收藏/最近状态；插件分组默认折叠，并记住当前顶层页签和分组页签。音色菜单也提供收藏/最近子菜单，重命名状态显示为 `插件名 (状态名)`。
 - **系统音源**：支持 Microsoft GS Wavetable Synth。
 - **自由键位**：电脑键盘 104 键 / 61 键两种视觉布局，左右手分区演奏；可导入 kwpiano `.map` 映射（兼容 FreePiano 格式），并在界面中可视化编辑键位、通道、力度、八度、曲调和特殊功能。曲调选择以 C 为中心提供 15 个调（`C# F# B E A D G C F Bb Eb Ab Db Gb Cb`，升号在左、降号在右），音符与和弦音名按所选调号拼写；右键「键盘映射」可恢复默认映射（自定义用户映射时不可用），恢复默认同时把曲调重置为 C。
-- **歌曲播放与录音**：支持播放 FreePiano `.fpm` 和标准 MIDI `.mid` / `.midi` 文件；支持录音并保存为 `.fpm`；带进度条、暂停/继续、跳转、循环播放、0.5×–2× 倍速播放、最近文件与关闭文件。支持把 `.fpm` / `.mid` / `.midi`（或 `.map` 键盘映射）文件直接拖到主窗口打开。
+- **歌曲播放与录音**：支持播放 FreePiano `.fpm` 和标准 MIDI `.mid` / `.midi` 文件；支持录音并保存为 `.fpm`；带进度条、暂停/继续、跳转、循环播放、0.5×–2× 倍速播放、最近文件与关闭文件。支持把 `.fpm` / `.mid` / `.midi`（或 `.map` 键盘映射）文件直接拖到主窗口打开。双击进度条上方信息行可编辑 MIDI 文件信息（标题、Key + 大调/小调、速度、拍号），改主调/调号会同步 `1=…` 与钢琴键并移调播放/导出，且可把元数据写回 `.mid` 文件（移调同时固化到音符）。
 - **无需 ffmpeg 的歌曲导出**：右键「文件 → 导出…」支持 MIDI / MP3 / WAV / MP4。内置 LAME（MP3）与 OpenH264 + FDK-AAC + MP4 封装（MP4）编码器开箱即用；检测到 ffmpeg 时可选 FFmpeg 编码器，并启用 NVENC / QSV / AMF 硬件加速。
 - **离线视频与 VST 渲染**：MP4 导出使用 GPU 离屏逐帧渲染完整界面，支持 12–60fps（含 23.976）、最高 4K，可配置视频码率、音轨、采样率、音频码率与倍速；当前 VST 乐器（VST3 / VST2 64 位 / VST2 32 位）按当前插件状态离线渲染。
 - **渲染显卡控制**：主界面可选择自动或指定检测到的 GPU；MP4 导出还能单独选择渲染 GPU，无需重启程序。
-- **界面友好**：暗色/亮色主题、全屏按钮、中文/English 切换、可调画质、活动音符淡出时间、延音按钮闪烁提示、窗口状态记忆、最大化启动无闪屏、最小化到托盘。默认单实例运行：再次启动会激活已有窗口；可在设置中开启「允许运行多个实例」。
-- **内置本地 MCP 服务与 AI Agent 控制**：内置本地 HTTP JSON-RPC 服务、浏览器 Dashboard、token 鉴权和 200+ 工具，覆盖电脑键盘/MIDI 演奏、FPM/MIDI 歌曲播放与录音、设置、键盘映射、VST、导出、截图和运行诊断。**默认关闭**，在「功能设置 → 高级 → MCP」中启用后立即生效；提供中/英文大模型文档和可复制提示词。
-- **低延迟音频**：支持 WASAPI 系统共享、WASAPI 独占和 ASIO 输出。
-- **便携使用**：配置、键位映射、用户引擎、歌曲目录、日志等默认保存在程序目录；程序目录不可写时自动使用 `%APPDATA%\kwpiano`。
+- **界面友好**：暗色/亮色主题、全屏按钮、中文/English 切换、可调界面缩放（自动或 75%–200% 手动比例，设置和对话框同步缩放）、可调画质、活动音符淡出时间、延音按钮闪烁提示、窗口状态记忆、最大化启动无闪屏、最小化到托盘。默认单实例运行：再次启动会激活已有窗口；可在设置中开启「允许运行多个实例」。
+- **内置本地 MCP 服务与 AI Agent 控制**：内置本地 HTTP JSON-RPC 服务、浏览器 Dashboard、token 鉴权和 200+ 工具，覆盖电脑键盘/MIDI 演奏、FPM/MIDI 歌曲播放与录音、设置、键盘映射、VST、导出、截图和运行诊断（含 `file_drop`、`midi_info_get` / `midi_info_set`、`song_meta_save` 等）。**默认关闭**，在「功能设置 → 高级 → MCP」中启用后立即生效；提供中/英文大模型文档和可复制提示词。
+- **低延迟音频**：支持 WASAPI 系统共享、WASAPI 独占和 ASIO 输出；仓库同时包含 Linux 后端（ALSA / PulseAudio / PipeWire、ALSA sequencer MIDI、X11 / Wayland 与 evdev 键盘）。
+- **便携使用**：配置、键位映射、用户引擎、歌曲目录、日志等默认保存在程序目录；程序目录不可写时自动使用 `%APPDATA%\kwpiano`（Linux 下使用 XDG 目录）。
 
 ## 快速上手
 
 1. 运行 `dist\kwpiano-latest.exe`。
 2. 直接用电脑键盘、MIDI 键盘或鼠标演奏；屏幕上的钢琴键盘和键帽会实时高亮。
 3. 右键主界面，或按 `Ctrl+,` 打开「功能设置」，切换音频输出、MIDI 输入、音源、键盘布局、语言和界面选项。
-4. 顶栏走带按钮可打开文件、录音、播放/暂停、停止和循环播放；支持 `.fpm`、`.mid`、`.midi`。
+4. 顶栏走带按钮可打开文件、录音、播放/暂停、停止和循环播放；支持 `.fpm`、`.mid`、`.midi`，也可以把文件直接拖到主窗口打开。
 5. 要导出歌曲，右键主界面选择 **文件 → 导出…**，选择 MIDI / MP3 / WAV / MP4 并在导出对话框中设置参数。
 6. 要让大模型/Agent 控制 kwpiano，打开 **功能设置 → 高级 → MCP**，勾选「启用 MCP 服务」（默认关闭），然后复制提示词或 Dashboard 链接。
 
@@ -94,15 +94,30 @@ kwpiano 是一个面向 Windows 的钢琴演奏与练习工具：打开即弹，
 - 所有 HTTP 路由（Dashboard、`/api/*`、`/mcp`）都要求 token：可用 `?token=`、`X-KWPIANO-Token` 请求头或 `Authorization: Bearer`；缺失或错误返回 HTTP 403。设置里的 Dashboard 和提示词链接会自动带上 token。
 - 浏览器 Dashboard（状态、配置、日志、演奏面板、文档）：`http://127.0.0.1:47650/?token=<token>`。
 - 中英文大模型文档：英文索引 `GET /api/docs/en/index`，中文索引 `GET /api/docs/index`（也可读 MCP 资源 `kwpiano://docs/en/index`、`kwpiano://docs/index`）；`docs_get` 工具支持 `lang: "en" | "zh"`。设置页提供可复制的大模型提示词，只需指向文档索引。
-- 工具覆盖 MIDI/电脑键盘模拟、FPM/MIDI 歌曲走带/录音/元数据、设置/主题/语言、通道配色、键盘映射绑定/编辑/恢复默认（`keymap_reset`）、VST 管理器、导出、截图和运行诊断。
+- 工具覆盖 MIDI/电脑键盘模拟、文件拖放打开（`file_drop`）、FPM/MIDI 歌曲走带/录音/元数据与 `midi_info_get` / `midi_info_set` / `song_meta_save`、设置/主题/语言、通道配色、键盘映射绑定/编辑/恢复默认（`keymap_reset`）、VST 管理器、导出、截图和运行诊断。
 - 服务代码由默认启用的 Cargo feature `mcp` 控制；使用 `--no-default-features --features serde` 构建可从可执行文件中排除 MCP。
+
+## 从源码构建
+
+### Windows
+
+需要 Rust 稳定工具链（MSVC）和 Visual Studio C++ 构建工具。
+
+- 完整 release 构建（主程序 + 32 位 VST2 host）：`powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1`
+- 开发快速构建（`fast` profile）：`powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Fast`
+
+产物位于 `dist\`：`kwpiano-v<version>.exe`、`kwpiano-latest.exe`、`kwpiano-vst2-host32-v<version>.exe`。
+
+### Linux
+
+仓库包含 Linux 后端，可用 Cargo 构建（需要 Rust 工具链及系统 ALSA、X11/Wayland 等开发库），例如 `cargo build --release`；单次本地迭代可使用 `cargo build --profile fast`。Windows 的 32 位 VST2 host 辅助程序不随 Linux 构建产出。
 
 ## 系统要求
 
-- Windows 10 / 11（64 位）
-- 支持 WASAPI 的声卡；使用 ASIO 时需要相应 ASIO 驱动
+- Windows 10 / 11（64 位）；Linux 后端需要 X11 或 Wayland 桌面及 ALSA / PulseAudio / PipeWire 音频环境
+- 支持 WASAPI 的声卡；使用 ASIO 时需要相应 ASIO 驱动；Linux 使用 ALSA / PulseAudio / PipeWire
 - 导出 MP3 / MP4 无需安装外部编码器（内置 LAME / OpenH264 + FDK-AAC）；FFmpeg 为可选项，安装后可使用 FFmpeg 编码器与硬件加速
-- 使用 VST2 32 位插件时需要 `kwpiano-vst2-host32-v*.exe` 与主程序放在同一目录；没有该辅助程序也不影响其他音源和功能
+- 使用 VST2 32 位插件时需要 `kwpiano-vst2-host32-v*.exe` 与主程序放在同一目录（仅 Windows）；没有该辅助程序也不影响其他音源和功能
 - VST 插件为第三方软件，其使用与授权以其各自许可证为准
 
 ## 致谢

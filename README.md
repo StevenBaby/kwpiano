@@ -2,7 +2,7 @@
 
 English | [简体中文](README-zh.md)
 
-kwpiano is a Windows piano performance and practice tool: open it and play. It supports computer keyboards, MIDI keyboards and mouse input, includes built-in physically modelled pianos, and can also load VST plugins and system sound sources.
+kwpiano is a piano performance and practice tool for Windows and Linux: open it and play. It supports computer keyboards, MIDI keyboards and mouse input, includes built-in physically modelled pianos, and can also load VST plugins and system sound sources.
 
 ![screenshots](./assets/screenshots/screenshots2.png)
 
@@ -17,21 +17,21 @@ kwpiano is a Windows piano performance and practice tool: open it and play. It s
 - **VST instrument support**: VST3, 64-bit VST2 and 32-bit VST2 instruments, with a built-in plugin manager, plugin editors, and automatic plugin state saving/restoring. The manager has Favorites and Recent tabs: favorites can store independent named states (rename, duplicate, drag to reorder, remove single/all), recent entries are tracked per plugin + state, and fresh loads from the main plugin list never overwrite saved states. Plugin groups are collapsed by default and the active tab / grouping tab is remembered; the Sound menu also provides Favorites and Recent submenus, showing renamed states as `Plugin (State)`.
 - **System sound source**: Microsoft GS Wavetable Synth.
 - **Flexible key mapping**: 104-key and 61-key computer-keyboard layouts with left/right hand zones; import kwpiano `.map` mappings (FreePiano-compatible format) and visually edit key bindings, channels, velocity, octave, key signature and special functions. The Key selector provides 15 keys ordered around C (`C# F# B E A D G C F Bb Eb Ab Db Gb Cb`, sharps left / flats right), and note/chord names are spelled according to the selected key signature. The Keyboard map menu can restore the default mapping (disabled while a custom user map is active), which also resets the key signature to C.
-- **Song playback and recording**: play FreePiano `.fpm` and Standard MIDI `.mid` / `.midi` files; record and save as `.fpm`; includes progress bar, pause/resume, seek, loop playback, 0.5×–2× playback speed, recent files and close file. Drag and drop `.fpm` / `.mid` / `.midi` (or `.map` keymap) files onto the main window to open them directly.
+- **Song playback and recording**: play FreePiano `.fpm` and Standard MIDI `.mid` / `.midi` files; record and save as `.fpm`; includes progress bar, pause/resume, seek, loop playback, 0.5×–2× playback speed, recent files and close file. Drag and drop `.fpm` / `.mid` / `.midi` (or `.map` keymap) files onto the main window to open them directly. Double-click the info line above the progress bar to edit MIDI file info (title, key signature Key + major/minor, tempo, time signature); changing the key syncs `1=…` and piano-key labels and transposes playback/export, and metadata can be written back to the `.mid` file (with transposition baked into the notes).
 - **Song export without ffmpeg**: export MIDI / MP3 / WAV / MP4 from the File menu. Built-in LAME (MP3) and OpenH264 + FDK-AAC + MP4 muxer (MP4) encoders work out of the box; optional FFmpeg mode adds NVENC / QSV / AMF hardware encoding when ffmpeg is installed.
 - **Offline video and VST rendering**: MP4 export renders the full UI frame by frame on the GPU at 12–60 fps (including 23.976) up to 4K, with optional audio track, sample rate, bitrate and playback speed; current VST instruments (VST3 / VST2 64-bit / 32-bit VST2) are rendered offline with their loaded state.
 - **Render GPU control**: choose Auto or a specific detected GPU for the main window, and pick a separate GPU for MP4 export without restarting the app.
-- **Friendly interface**: dark/light themes, fullscreen button, Chinese/English switching, adjustable graphics quality, active-note fade time, Sustain button blink hint, window-state memory, no-flash maximized startup, and minimize to tray. Single-instance by default: launching again activates the running window; multiple instances can be allowed in Settings.
-- **Local MCP server & AI-agent control**: built-in local JSON-RPC over HTTP server with a browser dashboard, token authentication and 200+ tools covering computer-keyboard/MIDI performance, FPM/MIDI song playback and recording, settings, keymaps, VST, export, screenshots and diagnostics. Disabled by default; enable live in **Settings → Advanced → MCP**. Includes bilingual (English / Chinese) LLM documentation and a copyable prompt.
-- **Low-latency audio**: WASAPI shared mode, WASAPI exclusive mode and ASIO output.
-- **Portable**: settings, keymaps, user engines, song folder and logs live next to the executable by default; when the program folder is not writable, `%APPDATA%\kwpiano` is used automatically.
+- **Friendly interface**: dark/light themes, fullscreen button, Chinese/English switching, adjustable UI scale (auto or manual 75%–200%, scaling settings and dialogs too), adjustable graphics quality, active-note fade time, Sustain button blink hint, window-state memory, no-flash maximized startup, and minimize to tray. Single-instance by default: launching again activates the running window; multiple instances can be allowed in Settings.
+- **Local MCP server & AI-agent control**: built-in local JSON-RPC over HTTP server with a browser dashboard, token authentication and 200+ tools covering computer-keyboard/MIDI performance, FPM/MIDI song playback and recording, settings, keymaps, VST, export, screenshots and diagnostics (including `file_drop`, `midi_info_get` / `midi_info_set`, `song_meta_save`, etc.). Disabled by default; enable live in **Settings → Advanced → MCP**. Includes bilingual (English / Chinese) LLM documentation and a copyable prompt.
+- **Low-latency audio**: WASAPI shared mode, WASAPI exclusive mode and ASIO output; the repository also includes the Linux backend (ALSA / PulseAudio / PipeWire, ALSA sequencer MIDI, X11 / Wayland and evdev keyboard).
+- **Portable**: settings, keymaps, user engines, song folder and logs live next to the executable by default; when the program folder is not writable, `%APPDATA%\kwpiano` is used automatically (XDG directories on Linux).
 
 ## Quick Start
 
 1. Run `dist\kwpiano-latest.exe`.
 2. Play directly with your computer keyboard, MIDI keyboard or mouse; the on-screen piano keys and keycaps light up in real time.
 3. Right-click the main window, or press `Ctrl+,` to open Settings and choose audio output, MIDI input, sound source, keyboard layout, language and interface options.
-4. Use the transport buttons in the top bar to open files, record, play/pause, stop and toggle loop playback; `.fpm`, `.mid` and `.midi` are supported.
+4. Use the transport buttons in the top bar to open files, record, play/pause, stop and toggle loop playback; `.fpm`, `.mid` and `.midi` are supported, and files can also be dragged onto the main window.
 5. To export a song, right-click the main window and choose **File → Export…**; pick MIDI / MP3 / WAV / MP4 and configure format options in the export dialog.
 6. To control kwpiano from an LLM/agent, open **Settings → Advanced → MCP**, enable **Enable MCP server** (off by default), and copy the prompt or dashboard link.
 
@@ -94,15 +94,30 @@ These bindings can be changed in the right-click Keyboard map menu: switch bundl
 - All HTTP routes (dashboard, `/api/*` and `/mcp`) require the access token via `?token=`, the `X-KWPIANO-Token` header or `Authorization: Bearer`; a missing or invalid token returns HTTP 403. Dashboard and prompt links in Settings include the token.
 - Browser dashboard (status, config, logs, play panel, docs): `http://127.0.0.1:47650/?token=<token>`.
 - Bilingual LLM docs: English index `GET /api/docs/en/index`, Chinese index `GET /api/docs/index` (or MCP resources `kwpiano://docs/en/index` and `kwpiano://docs/index`); the `docs_get` tool accepts `lang: "en" | "zh"`. Settings includes a copyable LLM prompt pointing at the index.
-- Tools include MIDI/computer-keyboard simulation, FPM/MIDI song transport/recording/metadata, settings/theme/language, channel colors, keymap bind/edit/reset (`keymap_reset`), VST manager, export, screenshots and runtime diagnostics.
+- Tools include MIDI/computer-keyboard simulation, file-drop open (`file_drop`), FPM/MIDI song transport/recording/metadata/`midi_info_get`/`midi_info_set`/`song_meta_save`, settings/theme/language, channel colors, keymap bind/edit/reset (`keymap_reset`), VST manager, export, screenshots and runtime diagnostics.
 - The server is gated by the default-on Cargo feature `mcp`; build with `--no-default-features --features serde` to exclude it from the executable.
+
+## Building from Source
+
+### Windows
+
+Requires a stable Rust toolchain (MSVC) and Visual Studio C++ build tools.
+
+- Full release build (main app + 32-bit VST2 host): `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1`
+- Fast development build (`fast` profile): `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Fast`
+
+Artifacts are written to `dist\`: `kwpiano-v<version>.exe`, `kwpiano-latest.exe`, `kwpiano-vst2-host32-v<version>.exe`.
+
+### Linux
+
+The repository includes the Linux backend and builds with Cargo (requires a Rust toolchain plus system development packages for ALSA, X11/Wayland, etc.), e.g. `cargo build --release`; for local iteration use `cargo build --profile fast`. The Windows 32-bit VST2 host helper is not produced on Linux.
 
 ## System Requirements
 
-- Windows 10 / 11 (64-bit)
-- An audio device supporting WASAPI; ASIO output requires an ASIO driver
+- Windows 10 / 11 (64-bit); the Linux backend requires an X11 or Wayland desktop and an ALSA / PulseAudio / PipeWire audio environment
+- An audio device supporting WASAPI; ASIO output requires an ASIO driver; Linux uses ALSA / PulseAudio / PipeWire
 - No external encoder is required: MP3 / MP4 export uses built-in encoders. FFmpeg (with NVENC / QSV / AMF or CPU encoding) is optional and only used if installed
-- For 32-bit VST2 plugins, keep `kwpiano-vst2-host32-v*.exe` next to the main executable; other sound sources work without it
+- For 32-bit VST2 plugins, keep `kwpiano-vst2-host32-v*.exe` next to the main executable (Windows only); other sound sources work without it
 - VST plugins are third-party software and are governed by their own licenses
 
 ## Acknowledgements
