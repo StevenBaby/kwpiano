@@ -901,6 +901,19 @@ impl StatusSnapshot {
     }
 }
 
+static LIVE_SHARED: OnceLock<Arc<SynthShared>> = OnceLock::new();
+
+/// Register the process-wide live SynthShared for read-only queries (MCP level
+/// monitoring etc.).
+pub fn set_live_shared(shared: &Arc<SynthShared>) {
+    let _ = LIVE_SHARED.set(shared.clone());
+}
+
+/// Lock-free snapshot of the live synth/audio status (None before startup).
+pub fn live_status_snapshot() -> Option<StatusSnapshot> {
+    LIVE_SHARED.get().map(|s| s.status.snapshot())
+}
+
 impl SynthStatus {
     pub fn snapshot(&self) -> StatusSnapshot {
         StatusSnapshot {

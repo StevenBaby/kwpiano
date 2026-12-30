@@ -1007,6 +1007,20 @@ pub(super) fn tool_defs() -> Value {
     }
     if let Some(list) = defs.as_array_mut() {
         list.push(json!({
+            "name": "levels_get",
+            "description": "Read live audio output levels and synth/MIDI activity. Without duration_ms returns one snapshot of peak_l/peak_r (linear 0..1 + dBFS), clip, active/held notes, voices/voice_cap, sustain and bend. With duration_ms (>0, max 10000) samples every interval_ms (default 50) and returns {samples, max_peak_l, max_peak_r, max_peak_l_db, max_peak_r_db, clip}.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "duration_ms": {"type": "integer", "minimum": 0, "maximum": 10000, "default": 0},
+                    "interval_ms": {"type": "integer", "minimum": 10, "maximum": 1000, "default": 50}
+                }
+            }
+        }));
+    }
+    if let Some(list) = defs.as_array_mut() {
+        list.push(json!({
             "name": "docs_get",
             "description": "Get the LLM-facing kwpiano MCP guide (Markdown) in English or Chinese. Omit section for the full guide, or pass a section key such as overview/playback/keyboard/midi_synth/settings_ui/export/vst/keymap_channels_logs/examples. lang defaults to zh; pass lang=en for English.",
             "inputSchema": {
@@ -1368,6 +1382,99 @@ fn song_status_json() -> Value {
     })
 }
 
+fn levels_db(v: f32) -> f32 {
+    if v <= 1e-5 {
+        -120.0
+    } else {
+        (20.0 * v.log10()).max(-120.0)
+    }
+}
+
+fn levels_snapshot_json(snap: &crate::synth::StatusSnapshot) -> Value {
+    let peak_l = snap.peak_l.max(0.0);
+    let peak_r = snap.peak_r.max(0.0);
+    let active: Vec<u8> = (0..128u8).filter(|&n| snap.is_on(n)).collect();
+    let held: Vec<u8> = (0..128u8).filter(|&n| snap.is_held(n)).collect();
+    json!({
+        "peak_l": peak_l,
+        "peak_r": peak_r,
+        "peak_l_db": levels_db(peak_l),
+        "peak_r_db": levels_db(peak_r),
+        "clip": peak_l >= 0.999 || peak_r >= 0.999,
+        "voices": snap.voices,
+        "voice_cap": snap.voice_cap,
+        "active_notes": active,
+        "held_notes": held,
+        "active_count": active.len(),
+        "held_count": held.len(),
+        "sustain": snap.sustain,
+        "bend": snap.bend,
+        "last_seq": snap.last_seq,
+        "last_note": snap.last_note,
+        "last_vel": snap.last_vel,
+    })
+}
+
+fn levels_get_json(args: &Value) -> Value {
+    let Some(first) = crate::synth::live_status_snapshot() else {
+        return json!({"error": "live synth status unavailable"});
+    };
+    let duration_ms = args
+        .get("duration_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0)
+        .min(10_000);
+    if duration_ms == 0 {
+        return levels_snapshot_json(&first);
+    }
+    let interval_ms = args
+        .get("interval_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(50)
+        .clamp(10, 1000);
+    let start = std::time::Instant::now();
+    let end = std::time::Duration::from_millis(duration_ms);
+    let mut samples = Vec::new();
+    let mut max_l = 0.0f32;
+    let mut max_r = 0.0f32;
+    let mut clip = false;
+    loop {
+        let snap = crate::synth::live_status_snapshot().unwrap_or(first);
+        let pl = snap.peak_l.max(0.0);
+        let pr = snap.peak_r.max(0.0);
+        max_l = max_l.max(pl);
+        max_r = max_r.max(pr);
+        clip |= pl >= 0.999 || pr >= 0.999;
+        let mut sample = levels_snapshot_json(&snap);
+        if let Some(obj) = sample.as_object_mut() {
+            obj.insert(
+                "t_ms".to_string(),
+                json!(start.elapsed().as_millis() as u64),
+            );
+        }
+        samples.push(sample);
+        if start.elapsed() >= end {
+            break;
+        }
+        let remaining = end.saturating_sub(start.elapsed());
+        let wait = std::time::Duration::from_millis(interval_ms).min(remaining);
+        if wait.is_zero() {
+            break;
+        }
+        std::thread::sleep(wait);
+    }
+    json!({
+        "duration_ms": duration_ms,
+        "interval_ms": interval_ms,
+        "samples": samples,
+        "max_peak_l": max_l,
+        "max_peak_r": max_r,
+        "max_peak_l_db": levels_db(max_l),
+        "max_peak_r_db": levels_db(max_r),
+        "clip": clip,
+    })
+}
+
 fn schedule_events(mut events: Vec<(u64, u8, u32, Action)>, gen_id: u64) {
     events.sort_by_key(|(at, order, seq, _)| (*at, *order, *seq));
     std::thread::spawn(move || {
@@ -1395,6 +1502,7 @@ pub(super) fn call_tool(name: &str, args: &Value) -> Value {
             args.get("lang").and_then(|v| v.as_str()),
         ),
         "ui_metrics" => super::metrics::api_metrics_json(),
+        "levels_get" => levels_get_json(args),
         "config_get" => super::api::config_json(),
         "config_set" => {
             let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("");

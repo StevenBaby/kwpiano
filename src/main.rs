@@ -426,6 +426,7 @@ fn main() -> eframe::Result<()> {
     let volume = cfg.volume.unwrap_or(0.82).clamp(0.0, 1.0);
     let reverb = cfg.reverb.unwrap_or(1.0).clamp(0.0, 2.0);
     let shared = synth::SynthShared::new();
+    synth::set_live_shared(&shared);
     shared.set_master(volume);
     shared.set_reverb_scale(reverb);
     let mut saved_host = cfg.audio_host.clone();
