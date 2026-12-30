@@ -110,14 +110,19 @@ kwpiano 是一个面向 Windows 与 Linux 的钢琴演奏与练习工具：打�
 
 ### Linux
 
-仓库包含 Linux 后端，可用 Cargo 构建（需要 Rust 工具链及系统 ALSA、X11/Wayland 等开发库），例如 `cargo build --release`；单次本地迭代可使用 `cargo build --profile fast`。Windows 的 32 位 VST2 host 辅助程序不随 Linux 构建产出。
+仓库包含 Linux 后端，可用 Cargo 构建（需要 Rust 工具链及系统 ALSA、X11/Wayland 等开发库）。使用构建脚本可在 `dist/` 生成带版本号的产物：
+
+- 完整 release 构建：`./build-linux.sh` → `dist/kwpiano-v<version>` 与 `dist/kwpiano-latest`
+- 开发快速构建（`fast` profile）：`./build-linux.sh --fast` → 只更新 `dist/kwpiano-latest`
+
+也可以直接使用 Cargo 构建（`cargo build --release` / `cargo build --profile fast`），产物位于 `target/release/kwpiano` 或 `target/fast/kwpiano`。Windows 的 32 位 VST2 host 辅助程序不随 Linux 构建产出。
 
 ## 系统要求
 
 - Windows 10 / 11（64 位）；Linux 后端需要 X11 或 Wayland 桌面及 ALSA / PulseAudio / PipeWire 音频环境
 - 支持 WASAPI 的声卡；使用 ASIO 时需要相应 ASIO 驱动；Linux 使用 ALSA / PulseAudio / PipeWire
 - 导出 MP3 / MP4 无需安装外部编码器（内置 LAME / OpenH264 + FDK-AAC）；FFmpeg 为可选项，安装后可使用 FFmpeg 编码器与硬件加速
-- 使用 VST2 32 位插件时需要 `kwpiano-vst2-host32-v*.exe` 与主程序放在同一目录（仅 Windows）；没有该辅助程序也不影响其他音源和功能
+- 使用 VST2 32 位插件时需要 `kwpiano-vst2-host32-v*.exe` 与主程序放在同一目录（仅 Windows）；版本号可以与主程序不同，程序会优先使用匹配当前版本的文件，否则自动查找任意 `kwpiano-vst2-host32-v*.exe` 或旧文件名 `kwpiano-vst2-host32.exe`；没有该辅助程序也不影响其他音源和功能
 - VST 插件为第三方软件，其使用与授权以其各自许可证为准
 
 ## 致谢

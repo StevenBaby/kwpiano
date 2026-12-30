@@ -87,13 +87,46 @@ cargo build --release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # 32-bit VST2 host helper (shared-memory audio bridge + editor window).
-$installed = (& rustup target list --installed 2>$null) -split "`r?`n"
-if ($installed -notcontains "i686-pc-windows-msvc") {
-    rustup target add i686-pc-windows-msvc
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+# The helper does not embed kwpiano's package version, so an unchanged helper
+# source produces a byte-identical exe across releases. Reuse the cached build
+# (or an existing dist helper) while lib/vst2 and the icon are unchanged; the
+# versioned helper filename is still created below for the current release.
+$host32Exe = "target\i686-pc-windows-msvc\release\kwpiano-vst2-host32.exe"
+$host32Inputs = @()
+$host32Inputs += Get-ChildItem "lib\vst2" -Recurse -File |
+    Where-Object { $_.Extension -in ".rs", ".toml" } |
+    ForEach-Object { $_.FullName }
+if (Test-Path "assets\favicon.ico") {
+    $host32Inputs += (Resolve-Path "assets\favicon.ico").Path
 }
-cargo build --release -p kwpiano-vst2-host32 --target i686-pc-windows-msvc
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$host32NewestInput = ($host32Inputs |
+    ForEach-Object { (Get-Item $_).LastWriteTimeUtc } |
+    Measure-Object -Maximum).Maximum
+
+$host32Candidates = @()
+if (Test-Path $host32Exe) {
+    $host32Candidates += (Get-Item $host32Exe).FullName
+}
+$host32Candidates += Get-ChildItem "dist" -Filter "kwpiano-vst2-host32-v*.exe" -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTimeUtc -Descending |
+    ForEach-Object { $_.FullName }
+$host32Cached = $host32Candidates |
+    Where-Object { (Get-Item $_).LastWriteTimeUtc -ge $host32NewestInput } |
+    Select-Object -First 1
+
+if ($host32Cached) {
+    Write-Host "vst2 host32: reusing cached $(Split-Path $host32Cached -Leaf) (no lib/vst2 changes)"
+    $host32ToCopy = $host32Cached
+} else {
+    $installed = (& rustup target list --installed 2>$null) -split "`r?`n"
+    if ($installed -notcontains "i686-pc-windows-msvc") {
+        rustup target add i686-pc-windows-msvc
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    cargo build --release -p kwpiano-vst2-host32 --target i686-pc-windows-msvc
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $host32ToCopy = $host32Exe
+}
 
 New-Item -ItemType Directory -Force dist | Out-Null
 $dst = Join-Path "dist" "kwpiano-v$version.exe"
@@ -111,6 +144,6 @@ for ($i = 0; $i -lt 10 -and -not $copied; $i++) {
 }
 if (-not $copied) { throw "cannot overwrite dist\kwpiano-latest.exe (still in use)" }
 $helper = "dist\kwpiano-vst2-host32-v$version.exe"
-Copy-Item "target\i686-pc-windows-msvc\release\kwpiano-vst2-host32.exe" $helper -Force
+Copy-Item $host32ToCopy $helper -Force
 Remove-Item "dist\kwpiano-vst2-host32.exe" -Force -ErrorAction SilentlyContinue
 Write-Host "built $dst, dist\kwpiano-latest.exe and $helper"

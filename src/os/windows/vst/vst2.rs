@@ -43,8 +43,15 @@ impl Vst2Plugin {
         let worker = bridge_worker_path();
         if !worker.exists() {
             return Err(format!(
-                "32-bit VST2 plug-ins are unavailable: {} not found next to kwpiano.exe",
+                "32-bit VST2 plug-ins are unavailable: {} not found next to kwpiano.exe (expected kwpiano-vst2-host32-v*.exe or kwpiano-vst2-host32.exe)",
                 worker.display()
+            ));
+        }
+        let worker_name = worker.file_name().and_then(|s| s.to_str()).unwrap_or("?");
+        if worker_name != BRIDGE_VERSIONED {
+            crate::log::log(format!(
+                "vst2: using bridge worker {worker_name} (app version {})",
+                env!("CARGO_PKG_VERSION")
             ));
         }
         let br = Vst2Bridge::load(&worker, path, sample_rate)?;
@@ -282,18 +289,14 @@ pub fn probe_64(path: &Path) -> Option<(VstKind, String, String)> {
 /// Path of the 32-bit bridge helper next to the app (or in the cargo target
 /// directory when running a debug build).
 pub fn bridge_worker_path() -> PathBuf {
-    const VERSIONED: &str = concat!("kwpiano-vst2-host32-v", env!("CARGO_PKG_VERSION"), ".exe");
-    const LEGACY: &str = "kwpiano-vst2-host32.exe";
     let Ok(exe) = std::env::current_exe() else {
-        return PathBuf::from(VERSIONED);
+        return PathBuf::from(BRIDGE_VERSIONED);
     };
     let dir = exe.parent().unwrap_or(Path::new("."));
-    // Prefer the versioned helper, then keep accepting an old unversioned copy.
-    for name in [VERSIONED, LEGACY] {
-        let direct = dir.join(name);
-        if direct.exists() {
-            return direct;
-        }
+    // Prefer the helper matching the app version, then accept any versioned
+    // helper (the helper is version-independent), then the old unversioned name.
+    if let Some(path) = resolve_bridge_worker_in(dir) {
+        return path;
     }
     // Walk up to a cargo `target` directory (handles debug/release runs and
     // test binaries) and look for the i686 worker built by build.ps1 / cargo.
@@ -301,18 +304,110 @@ pub fn bridge_worker_path() -> PathBuf {
         if anc.file_name().and_then(|s| s.to_str()) == Some("target") {
             for prof in ["release", "debug"] {
                 let worker_dir = anc.join("i686-pc-windows-msvc").join(prof);
-                for name in [VERSIONED, LEGACY] {
-                    let p = worker_dir.join(name);
-                    if p.exists() {
-                        return p;
-                    }
-                }
-                let p = worker_dir.join(LEGACY);
-                if p.exists() {
-                    return p;
+                if let Some(path) = resolve_bridge_worker_in(&worker_dir) {
+                    return path;
                 }
             }
         }
     }
-    dir.join(VERSIONED)
+    dir.join(BRIDGE_VERSIONED)
+}
+
+const BRIDGE_VERSIONED: &str = concat!("kwpiano-vst2-host32-v", env!("CARGO_PKG_VERSION"), ".exe");
+const BRIDGE_LEGACY: &str = "kwpiano-vst2-host32.exe";
+
+/// Resolve an existing helper in one directory: exact app-version helper, then
+/// any other `kwpiano-vst2-host32-v<version>.exe` (highest version preferred),
+/// then the legacy unversioned name.
+fn resolve_bridge_worker_in(dir: &Path) -> Option<PathBuf> {
+    let exact = dir.join(BRIDGE_VERSIONED);
+    if exact.is_file() {
+        return Some(exact);
+    }
+    if let Some(versioned) = find_any_versioned_worker_in(dir) {
+        return Some(versioned);
+    }
+    let legacy = dir.join(BRIDGE_LEGACY);
+    if legacy.is_file() {
+        return Some(legacy);
+    }
+    None
+}
+
+/// Parse the numeric version from `kwpiano-vst2-host32-v<version>.exe`.
+fn helper_version(name: &str) -> Option<Vec<u64>> {
+    let rest = name
+        .strip_prefix("kwpiano-vst2-host32-v")?
+        .strip_suffix(".exe")?;
+    if rest.is_empty() {
+        return None;
+    }
+    rest.split('.')
+        .map(|part| part.parse::<u64>().ok())
+        .collect()
+}
+
+fn find_any_versioned_worker_in(dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut best: Option<(Vec<u64>, std::time::SystemTime, PathBuf)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(version) = helper_version(name) else {
+            continue;
+        };
+        let modified = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        let better = match &best {
+            None => true,
+            Some((best_version, best_modified, _)) => {
+                version > *best_version || (version == *best_version && modified > *best_modified)
+            }
+        };
+        if better {
+            best = Some((version, modified, path));
+        }
+    }
+    best.map(|(_, _, path)| path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn bridge_worker_accepts_mismatched_versions() {
+        let dir =
+            std::env::temp_dir().join(format!("kwpiano-vst2-worker-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        assert!(resolve_bridge_worker_in(&dir).is_none());
+
+        let legacy = dir.join(BRIDGE_LEGACY);
+        fs::write(&legacy, b"").unwrap();
+        assert_eq!(resolve_bridge_worker_in(&dir), Some(legacy.clone()));
+
+        let old = dir.join("kwpiano-vst2-host32-v0.0.1.exe");
+        let newer = dir.join("kwpiano-vst2-host32-v0.0.2.exe");
+        fs::write(&old, b"").unwrap();
+        fs::write(&newer, b"").unwrap();
+        assert_eq!(resolve_bridge_worker_in(&dir), Some(newer.clone()));
+
+        let exact = dir.join(BRIDGE_VERSIONED);
+        if exact != old && exact != newer {
+            fs::write(&exact, b"").unwrap();
+            assert_eq!(resolve_bridge_worker_in(&dir), Some(exact));
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

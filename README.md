@@ -110,14 +110,19 @@ Artifacts are written to `dist\`: `kwpiano-v<version>.exe`, `kwpiano-latest.exe`
 
 ### Linux
 
-The repository includes the Linux backend and builds with Cargo (requires a Rust toolchain plus system development packages for ALSA, X11/Wayland, etc.), e.g. `cargo build --release`; for local iteration use `cargo build --profile fast`. The Windows 32-bit VST2 host helper is not produced on Linux.
+The repository includes the Linux backend and builds with Cargo (requires a Rust toolchain plus system development packages for ALSA, X11/Wayland, etc.). Use the build script to produce versioned artifacts in `dist/`:
+
+- Full release build: `./build-linux.sh` → `dist/kwpiano-v<version>` and `dist/kwpiano-latest`
+- Fast development build (`fast` profile): `./build-linux.sh --fast` → only `dist/kwpiano-latest`
+
+Direct Cargo builds also work (`cargo build --release` / `cargo build --profile fast`), producing `target/release/kwpiano` or `target/fast/kwpiano`. The Windows 32-bit VST2 host helper is not produced on Linux.
 
 ## System Requirements
 
 - Windows 10 / 11 (64-bit); the Linux backend requires an X11 or Wayland desktop and an ALSA / PulseAudio / PipeWire audio environment
 - An audio device supporting WASAPI; ASIO output requires an ASIO driver; Linux uses ALSA / PulseAudio / PipeWire
 - No external encoder is required: MP3 / MP4 export uses built-in encoders. FFmpeg (with NVENC / QSV / AMF or CPU encoding) is optional and only used if installed
-- For 32-bit VST2 plugins, keep `kwpiano-vst2-host32-v*.exe` next to the main executable (Windows only); other sound sources work without it
+- For 32-bit VST2 plugins, keep `kwpiano-vst2-host32-v*.exe` next to the main executable (Windows only). The helper version may differ from the app version: the app prefers the matching version, then falls back to any `kwpiano-vst2-host32-v*.exe` or the legacy `kwpiano-vst2-host32.exe`; other sound sources work without it
 - VST plugins are third-party software and are governed by their own licenses
 
 ## Acknowledgements
